@@ -123,11 +123,25 @@ class WorkOrderController extends Controller
             'items' => fn ($q) => $q->with(['process', 'machine', 'parentPart', 'childPart.partSubstitutes.substitutePart', 'selectedPart', 'allocations.part']),
             'consumptions',
         ]);
+        $activePlans = $workOrder->planItems()
+            ->where('target_d', '>', 0)
+            ->with(['plan:id,plan_date', 'machine:id,machine_name'])
+            ->get()
+            ->map(fn ($pi): ?array => $pi->plan?->plan_date ? [
+                'date' => $pi->plan->plan_date->toDateString(),
+                'machine_name' => $pi->machine?->machine_name,
+                'qty' => (float) $pi->target_d,
+            ] : null)
+            ->filter()
+            ->sortBy('date')
+            ->values()
+            ->all();
         $machines = Machine::query()->where('is_active', true)->orderBy('machine_name')->get(['id', 'machine_code', 'machine_name']);
 
         return Inertia::render('Production/WorkOrder/Show', [
             'workOrder' => $workOrder,
             'machines' => $machines,
+            'activePlans' => $activePlans,
             'can' => [
                 'release' => Gate::allows('release', $workOrder),
                 'complete' => Gate::allows('update', $workOrder),
@@ -369,11 +383,40 @@ class WorkOrderController extends Controller
 
         // WO soft-delete → FK cascade tidak jalan, jadi lepas booking manual
         // supaya stok tidak terkunci selamanya.
-        DB::transaction(function () use ($workOrder) {
+        $blockedMessage = DB::transaction(function () use ($workOrder): ?string {
             $workOrder = WorkOrder::query()->lockForUpdate()->findOrFail($workOrder->id);
+            $activePlanItems = $workOrder->planItems()
+                ->where('target_d', '>', 0)
+                ->with(['plan:id,plan_date', 'machine:id,machine_name'])
+                ->get();
+
+            if ($activePlanItems->isNotEmpty()) {
+                $planSummary = $activePlanItems
+                    ->groupBy(fn ($pi): string => $pi->plan?->plan_date?->toDateString() ?? '?')
+                    ->map(function ($group, string $planDate): string {
+                        $machines = $group->pluck('machine.machine_name')->filter()->unique()->implode(', ');
+
+                        return $machines !== '' ? "{$planDate} ({$machines})" : $planDate;
+                    })
+                    ->values()
+                    ->implode('; ');
+
+                return __('WO :number tidak dapat dihapus karena masih memiliki rencana di Production Plan (:plans). Hapus rencana di Production Plan terlebih dahulu.', [
+                    'number' => $workOrder->wo_no,
+                    'plans' => $planSummary,
+                ]);
+            }
+
+            $workOrder->planItems()->delete();
             $this->receiveService->releaseBookings($workOrder->id, null, (int) auth()->id());
             $workOrder->delete();
+
+            return null;
         });
+
+        if ($blockedMessage !== null) {
+            return back()->with('error', $blockedMessage);
+        }
 
         return redirect()->route('work-orders.index')->with('success', __('WO dihapus.'));
     }

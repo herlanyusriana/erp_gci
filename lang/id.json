@@ -145,5 +145,9 @@
     "Qty Plan tanggal :date (:planned) melebihi suplai proses sebelumnya / stok WIP (:max). Rencanakan proses sebelumnya terlebih dahulu.": "Qty Plan tanggal :date (:planned) melebihi suplai proses sebelumnya / stok WIP (:max). Rencanakan proses sebelumnya terlebih dahulu.",
     "Akumulasi Qty Plan s.d. tanggal :date (:planned) melebihi suplai proses sebelumnya / stok WIP (:max). Rencanakan proses sebelumnya terlebih dahulu.": "Akumulasi Qty Plan s.d. tanggal :date (:planned) melebihi suplai proses sebelumnya / stok WIP (:max). Rencanakan proses sebelumnya terlebih dahulu.",
     "Tidak dapat mengurangi rencana: mesin proses berikutnya :machine sudah merencanakan akumulasi :planned s.d. tanggal :date (suplai baru hanya :max). Kurangi rencana :machine terlebih dahulu.": "Tidak dapat mengurangi rencana: mesin proses berikutnya :machine sudah merencanakan akumulasi :planned s.d. tanggal :date (suplai baru hanya :max). Kurangi rencana :machine terlebih dahulu.",
-    "Mesin pengganti tidak valid atau tidak aktif.": "Mesin pengganti tidak valid atau tidak aktif."
+    "Mesin pengganti tidak valid atau tidak aktif.": "Mesin pengganti tidak valid atau tidak aktif.",
+    "Rencana mesin tidak dapat dihapus karena masih terkait proses berikutnya.": "Rencana mesin tidak dapat dihapus karena masih terkait proses berikutnya.",
+    "Tidak ada rencana :number pada mesin :machine di rentang tanggal ini.": "Tidak ada rencana :number pada mesin :machine di rentang tanggal ini.",
+    "Rencana :number pada mesin :machine dihapus (WO tetap ada).": "Rencana :number pada mesin :machine dihapus (WO tetap ada).",
+    "WO :number tidak dapat dihapus karena masih memiliki rencana di Production Plan (:plans). Hapus rencana di Production Plan terlebih dahulu.": "WO :number tidak dapat dihapus karena masih memiliki rencana di Production Plan (:plans). Hapus rencana di Production Plan terlebih dahulu."
 }

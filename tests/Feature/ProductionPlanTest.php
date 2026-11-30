@@ -1506,4 +1506,124 @@ class ProductionPlanTest extends TestCase
                         && $assy2Row['days']['d']['end_time'] === $caulkRow['days']['d']['end_time'];
                 }));
     }
+
+    public function test_work_order_cannot_be_deleted_while_scheduled_in_production_plan_until_plan_is_deleted(): void
+    {
+        $monday = '2026-11-23';
+        $this->clearStocksForParts(['AAN30056405-WIP5', 'AAN30056405-WIP6', 'AAN30056405-WIP7']);
+        $wo = $this->createWo(300, $monday);
+        $tplKukil = Machine::where('machine_name', 'TPL KUKIL')->firstOrFail();
+
+        $this->put(route('production-plans.machines.save', $tplKukil), [
+            'date' => $monday,
+            'sync_downstream' => ['d' => false, 'd1' => false, 'd2' => false],
+            'rows' => [
+                [
+                    'work_order_id' => $wo->id,
+                    'd_seq' => 1,
+                    'd_qty' => 200,
+                    'd1_seq' => null,
+                    'd1_qty' => null,
+                    'd2_seq' => null,
+                    'd2_qty' => null,
+                ],
+            ],
+        ])->assertRedirect(route('production-plans.index', ['date' => $monday]));
+
+        $this->get(route('work-orders.show', $wo))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('activePlans', fn ($plans) => count($plans) === 1
+                    && $plans[0]['date'] === $monday
+                    && $plans[0]['machine_name'] === $tplKukil->machine_name));
+
+        $this->from(route('work-orders.show', $wo))
+            ->delete(route('work-orders.destroy', $wo))
+            ->assertRedirect(route('work-orders.show', $wo))
+            ->assertSessionHas('error');
+
+        $this->assertNotNull(WorkOrder::find($wo->id));
+
+        $this->delete(route('production-plans.machines.work-orders.destroy', [$tplKukil, $wo]), [
+            'date' => $monday,
+            'origin_machine_id' => $tplKukil->id,
+        ])
+            ->assertRedirect(route('production-plans.index', ['date' => $monday]))
+            ->assertSessionHas('success');
+
+        $this->assertSame(0, $wo->planItems()->where('target_d', '>', 0)->count());
+
+        $this->delete(route('work-orders.destroy', $wo))
+            ->assertRedirect(route('work-orders.index'))
+            ->assertSessionHas('success');
+
+        $this->assertNull(WorkOrder::find($wo->id));
+    }
+
+    public function test_clear_machine_work_order_plan_enforces_downstream_order_and_deletes_cleanly(): void
+    {
+        $monday = '2026-11-23';
+        $this->clearStocksForParts(['AAN30056405-WIP5', 'AAN30056405-WIP6', 'AAN30056405-WIP7']);
+        $wo = $this->createWo(400, $monday);
+        $tplKukil = Machine::where('machine_name', 'TPL KUKIL')->firstOrFail();
+        $assy1 = Machine::where('machine_name', 'ASSY. TPL COMP BASE 1')->firstOrFail();
+
+        $this->put(route('production-plans.machines.save', $tplKukil), [
+            'date' => $monday,
+            'sync_downstream' => ['d' => false, 'd1' => false, 'd2' => false],
+            'rows' => [
+                [
+                    'work_order_id' => $wo->id,
+                    'd_seq' => 1,
+                    'd_qty' => 300,
+                    'd1_seq' => null,
+                    'd1_qty' => null,
+                    'd2_seq' => null,
+                    'd2_qty' => null,
+                ],
+            ],
+        ])->assertRedirect(route('production-plans.index', ['date' => $monday]));
+
+        $this->put(route('production-plans.machines.save', $assy1), [
+            'date' => $monday,
+            'rows' => [
+                [
+                    'work_order_id' => $wo->id,
+                    'd_seq' => 1,
+                    'd_qty' => 200,
+                    'd1_seq' => null,
+                    'd1_qty' => null,
+                    'd2_seq' => null,
+                    'd2_qty' => null,
+                ],
+            ],
+        ])->assertRedirect(route('production-plans.index', ['date' => $monday]));
+
+        // Upstream cannot be deleted while downstream ASSY 1 has planned qty and sync_downstream is off.
+        $this->delete(route('production-plans.machines.work-orders.destroy', [$tplKukil, $wo]), [
+            'date' => $monday,
+            'origin_machine_id' => $tplKukil->id,
+        ])
+            ->assertRedirect(route('production-plans.index', ['date' => $monday]))
+            ->assertSessionHas('error');
+
+        $this->assertSame(2, $wo->planItems()->where('target_d', '>', 0)->count());
+
+        // Delete downstream first, then upstream succeeds cleanly.
+        $this->delete(route('production-plans.machines.work-orders.destroy', [$assy1, $wo]), [
+            'date' => $monday,
+            'origin_machine_id' => $assy1->id,
+        ])
+            ->assertRedirect(route('production-plans.index', ['date' => $monday]))
+            ->assertSessionHas('success');
+
+        $this->delete(route('production-plans.machines.work-orders.destroy', [$tplKukil, $wo]), [
+            'date' => $monday,
+            'origin_machine_id' => $tplKukil->id,
+        ])
+            ->assertRedirect(route('production-plans.index', ['date' => $monday]))
+            ->assertSessionHas('success');
+
+        $this->assertSame(0, $wo->planItems()->where('target_d', '>', 0)->count());
+    }
 }

@@ -11,8 +11,21 @@ const { t, locale, te } = useI18n();
 
 const props = defineProps<{
     workOrder: WorkOrder;
+    activePlans?: Array<{ date: string; machine_name: string | null; qty: number }>;
     can: { release: boolean; complete: boolean; cancel: boolean; delete: boolean };
 }>();
+
+const hasActivePlan = computed(() => (props.activePlans?.length ?? 0) > 0);
+const activePlanSummary = computed(() => {
+    const byDate = new Map<string, Set<string>>();
+    for (const p of props.activePlans ?? []) {
+        if (!byDate.has(p.date)) byDate.set(p.date, new Set());
+        if (p.machine_name) byDate.get(p.date)!.add(p.machine_name);
+    }
+    return [...byDate.entries()]
+        .map(([d, ms]) => (ms.size > 0 ? `${d} (${[...ms].join(', ')})` : d))
+        .join('; ');
+});
 
 const items = computed(() => props.workOrder.items ?? []);
 
@@ -181,11 +194,33 @@ function doDestroy() {
                     class="rounded-md border border-borderline px-4 py-2 text-sm font-medium text-ink-secondary transition hover:bg-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1 focus-visible:ring-offset-surface">
                     {{ t('production.cancel') }}
                 </button>
-                <button v-if="can.delete" @click="doDestroy" :disabled="deleteForm.processing"
-                    class="rounded-md border border-danger/30 px-4 py-2 text-sm font-medium text-danger transition hover:bg-danger/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1 focus-visible:ring-offset-surface">
+                <button
+                    v-if="can.delete"
+                    @click="doDestroy"
+                    :disabled="deleteForm.processing || hasActivePlan"
+                    :title="hasActivePlan ? t('production.deleteBlockedByPlanHint') : undefined"
+                    class="rounded-md border border-danger/30 px-4 py-2 text-sm font-medium text-danger transition hover:bg-danger/10 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1 focus-visible:ring-offset-surface"
+                >
                     {{ t('production.delete') }}
                 </button>
             </div>
+        </div>
+
+        <div
+            v-if="hasActivePlan"
+            role="status"
+            class="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-warning/40 bg-warning/10 px-4 py-3 text-sm"
+        >
+            <div class="min-w-0">
+                <p class="font-semibold text-warning-ink">{{ t('production.deleteBlockedByPlanTitle') }}</p>
+                <p class="mt-0.5 text-xs text-ink-secondary">{{ t('production.deleteBlockedByPlanBody', { plans: activePlanSummary }) }}</p>
+            </div>
+            <Link
+                :href="route('production-plans.index', { date: activePlans![0].date })"
+                class="shrink-0 rounded-md border border-primary/40 bg-surface px-3 py-1.5 text-xs font-semibold text-primary transition hover:bg-primary hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+            >
+                {{ t('production.openProductionPlan') }}
+            </Link>
         </div>
 
         <!-- Release & issue-out happen in the APK (scan material tags) -->

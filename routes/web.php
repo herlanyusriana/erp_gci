@@ -182,6 +182,7 @@ Route::middleware(['auth'])->group(function () {
     Route::get('production-plans', [ProductionPlanController::class, 'index'])->name('production-plans.index');
     Route::post('production-plans', [ProductionPlanController::class, 'store'])->name('production-plans.store');
     Route::put('production-plans/machines/{machine}', [ProductionPlanController::class, 'saveMachinePlan'])->whereNumber('machine')->name('production-plans.machines.save');
+    Route::delete('production-plans/machines/{machine}/work-orders/{workOrder}', [ProductionPlanController::class, 'clearMachineWorkOrder'])->whereNumber(['machine', 'workOrder'])->name('production-plans.machines.work-orders.destroy');
     Route::post('production-plans/items/reorder', [ProductionPlanController::class, 'reorder'])->name('production-plans.items.reorder');
     Route::post('production-plans/attach', [ProductionPlanController::class, 'attachWorkOrder'])->name('production-plans.attach');
     Route::patch('production-plans/targets', [ProductionPlanController::class, 'updateTargets'])->name('production-plans.targets');

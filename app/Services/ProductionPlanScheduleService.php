@@ -1345,6 +1345,110 @@ class ProductionPlanScheduleService
         });
     }
 
+    public function clearWorkOrderMachinePlan(
+        Machine $machine,
+        WorkOrder $workOrder,
+        string $boardDate,
+        int $actorId,
+        ?int $originMachineId = null,
+    ): int {
+        $dayDates = [
+            'd' => Carbon::parse($boardDate)->toDateString(),
+            'd1' => Carbon::parse($boardDate)->addDay()->toDateString(),
+            'd2' => Carbon::parse($boardDate)->addDays(2)->toDateString(),
+        ];
+
+        $resolvedOriginId = $originMachineId ?? (int) $machine->id;
+        $plansByKey = ProductionPlan::query()
+            ->whereIn(DB::raw('CAST(plan_date AS DATE)'), array_values($dayDates))
+            ->get()
+            ->keyBy(fn (ProductionPlan $p): string => $p->plan_date->toDateString());
+
+        $planIdsByKey = [];
+        foreach ($dayDates as $dayKey => $dateStr) {
+            $plan = $plansByKey->get($dateStr);
+            if ($plan !== null) {
+                $planIdsByKey[$dayKey] = (int) $plan->id;
+            }
+        }
+
+        if ($planIdsByKey === []) {
+            return 0;
+        }
+
+        $itemsByPlanId = ProductionPlanItem::query()
+            ->whereIn('production_plan_id', array_values($planIdsByKey))
+            ->where('work_order_id', $workOrder->id)
+            ->where(function ($q) use ($resolvedOriginId): void {
+                $q->where('origin_machine_id', $resolvedOriginId)
+                    ->orWhere(function ($q2) use ($resolvedOriginId): void {
+                        $q2->whereNull('origin_machine_id')
+                            ->where('machine_id', $resolvedOriginId);
+                    });
+            })
+            ->get()
+            ->keyBy('production_plan_id');
+
+        $targetClearCount = $itemsByPlanId
+            ->filter(fn (ProductionPlanItem $item): bool => (int) $item->machine_id === (int) $machine->id && (float) $item->target_d > 0)
+            ->count();
+
+        if ($targetClearCount === 0) {
+            return 0;
+        }
+
+        $machineDays = ProductionPlanMachineDay::query()
+            ->whereIn('production_plan_id', array_values($planIdsByKey))
+            ->where('machine_id', $machine->id)
+            ->get()
+            ->keyBy('production_plan_id');
+
+        $rolloverTarget = $resolvedOriginId === (int) $machine->id ? $this->rolloverTargetFor($machine) : null;
+        $initialQdc = [];
+        $shiftCounts = [];
+        $syncDownstream = $rolloverTarget !== null ? [] : null;
+        $rowPayload = [
+            'work_order_id' => (int) $workOrder->id,
+            'origin_machine_id' => $resolvedOriginId,
+        ];
+
+        foreach (['d', 'd1', 'd2'] as $dayKey) {
+            $planId = $planIdsByKey[$dayKey] ?? null;
+            $md = $planId !== null ? $machineDays->get($planId) : null;
+            $initialQdc[$dayKey] = (bool) ($md?->initial_qdc ?? false);
+            $shiftCounts[$dayKey] = max(1, min(3, (int) ($md?->shift_count ?? 3)));
+            if ($syncDownstream !== null) {
+                $syncDownstream[$dayKey] = $md !== null ? (bool) $md->sync_downstream : true;
+            }
+
+            /** @var ProductionPlanItem|null $existing */
+            $existing = $planId !== null ? $itemsByPlanId->get($planId) : null;
+            if ($existing !== null && (int) $existing->machine_id !== (int) $machine->id) {
+                $rowPayload[$dayKey.'_qty'] = (float) $existing->target_d;
+                $rowPayload[$dayKey.'_seq'] = (int) $existing->sequence_d;
+                $rowPayload[$dayKey.'_qdc'] = (bool) $existing->apply_qdc;
+                $rowPayload[$dayKey.'_machine_id'] = (int) $existing->machine_id;
+            } else {
+                $rowPayload[$dayKey.'_qty'] = null;
+                $rowPayload[$dayKey.'_seq'] = null;
+                $rowPayload[$dayKey.'_qdc'] = false;
+                $rowPayload[$dayKey.'_machine_id'] = (int) $machine->id;
+            }
+        }
+
+        $this->saveMachinePlan(
+            $machine,
+            $dayDates['d'],
+            $initialQdc,
+            [$rowPayload],
+            $actorId,
+            $shiftCounts,
+            $syncDownstream,
+        );
+
+        return $targetClearCount;
+    }
+
     /**
      * @param  list<array{0: int, 1: int}>  $intervals
      */

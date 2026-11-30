@@ -41,4 +41,9 @@ class ProductionPlanPolicy
     {
         return $user->hasAnyPermission(['production_plan.delete', 'production.update']);
     }
+
+    public function deleteAny(User $user): bool
+    {
+        return $user->hasAnyPermission(['production_plan.delete', 'production_plan.update', 'production.update']);
+    }
 }

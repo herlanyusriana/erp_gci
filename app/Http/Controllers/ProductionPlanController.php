@@ -577,6 +577,7 @@ class ProductionPlanController extends Controller
             'histories' => $histories,
             'canManage' => Gate::allows('manage', ProductionPlan::class),
             'canCreateWo' => Gate::allows('create', ProductionPlan::class),
+            'canDeletePlan' => Gate::allows('deleteAny', ProductionPlan::class),
         ]);
     }
 
@@ -707,6 +708,47 @@ class ProductionPlanController extends Controller
         return redirect()
             ->route('production-plans.index', ['date' => $data['date']])
             ->with('success', __('Rencana mesin :machine disimpan.', ['machine' => $machine->machine_name]));
+    }
+
+    public function clearMachineWorkOrder(Request $request, Machine $machine, WorkOrder $workOrder): RedirectResponse
+    {
+        Gate::authorize('deleteAny', ProductionPlan::class);
+
+        $data = $request->validate([
+            'date' => ['required', 'date'],
+            'origin_machine_id' => ['sometimes', 'nullable', 'integer', 'exists:machines,id'],
+        ]);
+
+        try {
+            $deletedCount = $this->scheduleService->clearWorkOrderMachinePlan(
+                $machine,
+                $workOrder,
+                $data['date'],
+                (int) auth()->id(),
+                isset($data['origin_machine_id']) ? (int) $data['origin_machine_id'] : null,
+            );
+        } catch (ValidationException $e) {
+            $firstMessage = collect($e->errors())->flatten()->first()
+                ?? __('Rencana mesin tidak dapat dihapus karena masih terkait proses berikutnya.');
+
+            return redirect()
+                ->route('production-plans.index', ['date' => $data['date']])
+                ->with('error', $firstMessage);
+        }
+
+        $redirect = redirect()->route('production-plans.index', ['date' => $data['date']]);
+
+        if ($deletedCount === 0) {
+            return $redirect->with('error', __('Tidak ada rencana :number pada mesin :machine di rentang tanggal ini.', [
+                'number' => $workOrder->wo_no,
+                'machine' => $machine->machine_name,
+            ]));
+        }
+
+        return $redirect->with('success', __('Rencana :number pada mesin :machine dihapus (WO tetap ada).', [
+            'number' => $workOrder->wo_no,
+            'machine' => $machine->machine_name,
+        ]));
     }
 
     /**

@@ -411,4 +411,45 @@ class ProductionReceiptApiTest extends TestCase
             ->assertOk()
             ->assertJsonCount(0, 'data');
     }
+
+    public function test_confirm_accepts_pending_suggestion_with_equivalent_ea_and_pcs_units(): void
+    {
+        $fg = Part::where('part_number', 'AAN30056405')->firstOrFail();
+        $stock = PartStock::create([
+            'part_id' => $fg->id,
+            'tag' => 'EA-SUGGEST-1',
+            'qty' => 10,
+            'qty_unit' => 'EA',
+            'received_at' => now(),
+        ]);
+        $item = $this->seedReceiptFixture('EA-SUGGEST-1', $fg, $stock);
+        $item->update(['uom' => 'EA']);
+        $item->workOrderItem->update(['machine_id' => $this->machine->id, 'uom_rm' => 'PCS']);
+        WorkOrderMaterialBooking::where('part_stock_id', $stock->id)->update(['uom' => 'EA']);
+
+        $pending = $this->postJson('/api/machines/resolve', [
+            'machine_code' => $this->machine->machine_code,
+        ])->assertOk();
+
+        $pending->assertJsonCount(1, 'data.pending_receipts')
+            ->assertJsonPath('data.pending_receipts.0.material_issue_item_id', $item->id);
+
+        $this->postJson('/api/receipts/confirm', [
+            'machine_id' => $this->machine->id,
+            'items' => [
+                ['material_issue_item_id' => $item->id],
+            ],
+        ])->assertOk()
+            ->assertJsonPath('ok', true);
+
+        $this->assertDatabaseHas('production_material_receipts', [
+            'material_issue_item_id' => $item->id,
+            'machine_id' => $this->machine->id,
+            'uom' => 'PCS',
+        ]);
+        $this->assertDatabaseHas('part_stocks', [
+            'id' => $stock->id,
+            'qty' => 0,
+        ]);
+    }
 }

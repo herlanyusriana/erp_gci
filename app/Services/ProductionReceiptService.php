@@ -199,7 +199,7 @@ class ProductionReceiptService
             if ($issue?->status !== 'posted' || $wo === null || ! in_array($wo->status, ['released', 'in_progress'], true)
                 || $woItem === null || $woItem->work_order_id !== $wo->id || $issueItem->qty <= 0
                 || UomCatalog::normalize((string) $issueItem->uom) === null
-                || UomCatalog::normalize((string) $woItem->uom_rm) !== UomCatalog::normalize((string) $issueItem->uom)) {
+                || ! UomCatalog::areEquivalent((string) $woItem->uom_rm, (string) $issueItem->uom)) {
                 throw ValidationException::withMessages(['material_issue_item_id' => __('Item bon material tidak valid.')]);
             }
             $machine = Machine::query()->lockForUpdate()->find($machineId);
@@ -210,7 +210,7 @@ class ProductionReceiptService
             $stock = PartStock::query()->lockForUpdate()->find($issueItem->part_stock_id);
             if ($stock === null || $stock->part_id !== $issueItem->part_id
                 || mb_strtolower((string) $stock->tag) !== mb_strtolower((string) $issueItem->tag)
-                || UomCatalog::normalize((string) $stock->qty_unit) !== UomCatalog::normalize((string) $issueItem->uom)
+                || ! UomCatalog::areEquivalent((string) $stock->qty_unit, (string) $issueItem->uom)
                 || BigDecimal::of($stock->getRawOriginal('qty'))->isLessThan($issueItem->getRawOriginal('qty'))) {
                 throw ValidationException::withMessages(['material_issue_item_id' => __('Stok bon material tidak mencukupi atau tidak valid.')]);
             }
@@ -221,7 +221,7 @@ class ProductionReceiptService
                 ->where('status', WorkOrderMaterialBooking::STATUS_BOOKED)
                 ->orderBy('id')->lockForUpdate()->get();
             if ($bookings->isEmpty() || $bookings->contains(fn ($booking) => $booking->qty <= 0
-                || UomCatalog::normalize((string) $booking->uom) !== UomCatalog::normalize((string) $issueItem->uom))
+                || ! UomCatalog::areEquivalent((string) $booking->uom, (string) $issueItem->uom))
                 || $bookings->sum('qty') + 1e-9 < $issueItem->qty) {
                 throw ValidationException::withMessages(['material_issue_item_id' => __('Booking bon material tidak mencukupi atau tidak valid.')]);
             }
@@ -256,7 +256,7 @@ class ProductionReceiptService
                 'part_stock_id' => $stock->id,
                 'qty' => $issueItem->getRawOriginal('qty'),
                 'qty_consumed' => 0,
-                'uom' => UomCatalog::normalize((string) $issueItem->uom),
+                'uom' => UomCatalog::canonical((string) $issueItem->uom) ?? UomCatalog::normalize((string) $issueItem->uom),
                 'invoice' => $issueItem->invoice,
                 'supplier' => $issueItem->supplier,
                 'tag' => $issueItem->tag,

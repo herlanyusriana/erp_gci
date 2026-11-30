@@ -698,12 +698,14 @@ class ProductionResultService
      */
     private function consumableMachineReceipts(WorkOrder $workOrder, WorkOrderItem $item, int $machineId, ?string $uom): Collection
     {
+        $equivalent = UomCatalog::equivalentCodes($uom);
+
         $ownReceipts = ProductionMaterialReceipt::query()
             ->where('work_order_id', $workOrder->id)
             ->where('work_order_item_id', $item->id)
             ->where('machine_id', $machineId)
             ->where('transfer_status', 'transferred')
-            ->when($uom !== null, fn ($q) => $q->where('uom', $uom))
+            ->when($equivalent !== [], fn ($q) => $q->whereIn(DB::raw("UPPER(COALESCE(uom, ''))"), $equivalent))
             ->orderBy('received_at')
             ->orderBy('id')
             ->lockForUpdate()
@@ -722,7 +724,7 @@ class ProductionResultService
             ->where('work_order_id', '!=', $workOrder->id)
             ->where('transfer_status', 'transferred')
             ->whereIn('part_id', $allowedPartIds)
-            ->when($uom !== null, fn ($q) => $q->where('uom', $uom))
+            ->when($equivalent !== [], fn ($q) => $q->whereIn(DB::raw("UPPER(COALESCE(uom, ''))"), $equivalent))
             ->whereColumn('qty', '>', 'qty_consumed')
             ->orderByRaw('CASE WHEN machine_id = ? THEN 0 ELSE 1 END', [$machineId])
             ->orderBy('received_at')

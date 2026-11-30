@@ -230,8 +230,8 @@ class ProductionResultService
                     }
                     if ($taken->isLessThan($need)) {
                         $wipNumber = Part::find($childId)?->part_number ?? 'WIP';
-                        $needStr = rtrim(rtrim((string) $need, '0'), '.');
-                        $availStr = rtrim(rtrim((string) $taken, '0'), '.');
+                        $needStr = $this->formatQty($need);
+                        $availStr = $this->formatQty($taken);
                         throw ValidationException::withMessages([
                             'qty_good' => __('Stok :wip belum mencukupi. Butuh :need :uom (stok tersedia :avail :uom). Selesaikan dan laporkan proses sebelumnya terlebih dahulu.', [
                                 'wip' => $wipNumber,
@@ -261,8 +261,8 @@ class ProductionResultService
                         } else {
                             $matNumber = $row->childPart?->part_number ?? $row->child_part_name ?? 'material';
                             $uomStr = UomCatalog::normalize((string) $row->uom_rm) ?? $row->uom_rm ?? '';
-                            $needStr = rtrim(rtrim((string) $need, '0'), '.');
-                            $availStr = rtrim(rtrim((string) $available, '0'), '.');
+                            $needStr = $this->formatQty($need);
+                            $availStr = $this->formatQty($available);
                             throw ValidationException::withMessages([
                                 'qty_good' => __('Material :part belum diterima di mesin ini. Butuh :need :uom (di mesin baru ada :avail :uom). Silakan terima material terlebih dahulu di menu Terima Material.', [
                                     'part' => $matNumber,
@@ -592,8 +592,8 @@ class ProductionResultService
             if ($available->isLessThan($need)) {
                 $matNumber = $rootItem->childPart?->part_number ?? $rootItem->child_part_name ?? 'material';
                 $uomStr = UomCatalog::normalize((string) $rootItem->uom_rm) ?? $rootItem->uom_rm ?? '';
-                $needStr = rtrim(rtrim((string) $need, '0'), '.');
-                $availStr = rtrim(rtrim((string) $available, '0'), '.');
+                $needStr = $this->formatQty($need);
+                $availStr = $this->formatQty($available);
                 throw ValidationException::withMessages([
                     'qty_good' => __('Material :part belum diterima di mesin ini. Butuh :need :uom (di mesin baru ada :avail :uom). Silakan terima material terlebih dahulu di menu Terima Material.', [
                         'part' => $matNumber,
@@ -785,5 +785,17 @@ class ProductionResultService
     private function ratioDecimal(WorkOrderItem $item): BigDecimal
     {
         return BigDecimal::of($item->getRawOriginal('child_qty') ?? 0);
+    }
+
+    private function formatQty(BigDecimal $value): string
+    {
+        $raw = (string) $value;
+        if (! str_contains($raw, '.')) {
+            return $raw;
+        }
+
+        $trimmed = rtrim(rtrim($raw, '0'), '.');
+
+        return $trimmed === '' || $trimmed === '-0' ? '0' : $trimmed;
     }
 }

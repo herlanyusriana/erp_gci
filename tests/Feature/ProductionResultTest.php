@@ -12,6 +12,7 @@ use App\Models\ProductionResult;
 use App\Models\User;
 use App\Models\WorkOrder;
 use App\Models\WorkOrderConsumption;
+use App\Models\WorkOrderItem;
 use App\Models\WorkOrderMaterialBooking;
 use App\Services\ProductionReceiptService;
 use Illuminate\Foundation\Http\Middleware\ValidateCsrfInterceptor;
@@ -492,5 +493,66 @@ class ProductionResultTest extends TestCase
 
         $this->assertSame(2, ProductionResult::where('work_order_id', $wo->id)->count());
         $this->assertEqualsWithDelta(10.0, (float) PartStock::where('part_id', $first)->sum('qty'), 0.001);
+    }
+
+    public function test_migration_fixes_aan30029904_bom_and_open_wo_to_consume_wip7_for_fg(): void
+    {
+        $fg = Part::where('part_number', 'AAN30029904')->firstOrFail();
+        $wip6 = Part::where('part_number', 'AAN30029904-WIP6')->firstOrFail();
+        $wip7 = Part::where('part_number', 'AAN30029904-WIP7')->firstOrFail();
+
+        $wo = WorkOrder::create([
+            'wo_no' => 'WO-FIX-WIP7-'.uniqid(),
+            'part_id' => $fg->id,
+            'qty' => 350,
+            'status' => 'in_progress',
+        ]);
+
+        // Simulasikan WO lama yang sempat mewarisi item FG -> WIP6 dari BOM sebelum diperbaiki.
+        $fgItem = WorkOrderItem::create([
+            'work_order_id' => $wo->id,
+            'sequence' => 9,
+            'parent_part_id' => $fg->id,
+            'parent_qty' => 1,
+            'parent_uom' => 'PCS',
+            'child_part_id' => $wip6->id,
+            'selected_part_id' => $wip6->id,
+            'child_part_name' => 'Assembly Pin',
+            'child_qty' => 1,
+            'uom_rm' => 'PCS',
+            'qty_required' => 350,
+            'source' => 'Prod',
+        ]);
+
+        $migration = require database_path('migrations/2026_11_30_130000_fix_bom_and_open_wo_wip_links.php');
+        $migration->up();
+
+        $fgItem->refresh();
+        $this->assertSame($wip7->id, (int) $fgItem->child_part_id);
+        $this->assertSame($wip7->id, (int) $fgItem->selected_part_id);
+        $this->assertDatabaseMissing('bom_items', [
+            'parent_part_id' => $fg->id,
+            'child_part_id' => $wip6->id,
+        ]);
+        $this->assertDatabaseHas('bom_items', [
+            'parent_part_id' => $fg->id,
+            'child_part_id' => $wip7->id,
+        ]);
+    }
+
+    public function test_insufficient_wip_message_displays_zero_available_qty(): void
+    {
+        $wo = $this->releasedWorkOrder();
+        $second = $this->stepIds($wo)->get(1)['parent_part_id'];
+
+        $response = $this->post(route('production-results.store', $wo), [
+            'parent_part_id' => $second,
+            'qty_good' => 5,
+            'qty_reject' => 0,
+        ]);
+
+        $response->assertSessionHasErrors('qty_good');
+        $error = session('errors')->first('qty_good');
+        $this->assertStringContainsString('(stok tersedia 0 ', $error);
     }
 }

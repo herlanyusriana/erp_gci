@@ -246,6 +246,13 @@ function remove(row: ResultRow) {
         <!-- History -->
         <div class="overflow-hidden rounded-xl border border-borderline bg-surface">
             <div class="border-b border-borderline px-4 py-3 text-sm font-semibold text-ink-primary">{{ t('production.resultHistory') }}</div>
+            <div
+                v-if="($page.props.errors as Record<string, string | undefined>)?.result"
+                role="alert"
+                class="border-b border-danger/30 bg-danger/10 px-4 py-2.5 text-xs font-medium text-danger"
+            >
+                {{ ($page.props.errors as Record<string, string | undefined>).result }}
+            </div>
             <div class="overflow-x-auto">
                 <table class="min-w-full divide-y divide-borderline text-sm">
                     <thead class="bg-background">

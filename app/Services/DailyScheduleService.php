@@ -32,7 +32,9 @@ class DailyScheduleService
     {
         return DB::table('production_plan_items as ppi')
             ->join('production_plans as pp', 'pp.id', '=', 'ppi.production_plan_id')
+            ->join('work_orders as wo', 'wo.id', '=', 'ppi.work_order_id')
             ->whereNotNull('ppi.work_order_id')
+            ->whereNull('wo.deleted_at')
             ->whereDate('pp.plan_date', $date)
             ->where('ppi.target_d', '>', 0)
             ->groupBy('ppi.work_order_id')

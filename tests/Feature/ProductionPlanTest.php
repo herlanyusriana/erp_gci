@@ -1626,4 +1626,50 @@ class ProductionPlanTest extends TestCase
 
         $this->assertSame(0, $wo->planItems()->where('target_d', '>', 0)->count());
     }
+
+    public function test_soft_deleted_work_order_is_hidden_from_board_and_orphan_plan_can_still_be_cleared_without_404(): void
+    {
+        $monday = '2026-11-23';
+        $this->clearStocksForParts(['AAN30056405-WIP5', 'AAN30056405-WIP6', 'AAN30056405-WIP7']);
+        $wo = $this->createWo(250, $monday);
+        $tplKukil = Machine::where('machine_name', 'TPL KUKIL')->firstOrFail();
+
+        $this->put(route('production-plans.machines.save', $tplKukil), [
+            'date' => $monday,
+            'sync_downstream' => ['d' => false, 'd1' => false, 'd2' => false],
+            'rows' => [
+                [
+                    'work_order_id' => $wo->id,
+                    'd_seq' => 1,
+                    'd_qty' => 250,
+                    'd1_seq' => null,
+                    'd1_qty' => null,
+                    'd2_seq' => null,
+                    'd2_qty' => null,
+                ],
+            ],
+        ])->assertRedirect(route('production-plans.index', ['date' => $monday]));
+
+        // Simulasikan data lama: WO sudah ter-soft-delete sementara plan item masih tertinggal.
+        $wo->delete();
+
+        $this->get(route('production-plans.index', ['date' => $monday]))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('machines', function ($machines) use ($tplKukil, $wo): bool {
+                    $tpl = collect($machines)->firstWhere('id', $tplKukil->id);
+
+                    return $tpl !== null
+                        && ! collect($tpl['planned_rows'] ?? [])->contains('work_order_id', $wo->id);
+                }));
+
+        $this->delete(route('production-plans.machines.work-orders.destroy', [$tplKukil, $wo]), [
+            'date' => $monday,
+            'origin_machine_id' => $tplKukil->id,
+        ])
+            ->assertRedirect(route('production-plans.index', ['date' => $monday]))
+            ->assertSessionHas('success');
+
+        $this->assertSame(0, ProductionPlanItem::where('work_order_id', $wo->id)->count());
+    }
 }

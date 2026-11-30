@@ -72,6 +72,7 @@ class ProductionPlanController extends Controller
                 ->whereNotNull('work_order_id')
                 ->where('target_d', '>', 0)
                 ->whereNotIn('machine_id', $subconMachineIds)
+                ->whereHas('workOrder')
                 ->with([
                     'plan:id,plan_date',
                     'machine:id,machine_code,machine_name',

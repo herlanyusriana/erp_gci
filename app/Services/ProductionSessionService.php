@@ -71,6 +71,7 @@ final class ProductionSessionService
             ->where('target_d', '>', 0)
             ->whereNotNull('work_order_id')
             ->whereNotNull('wip_part_id')
+            ->whereHas('workOrder')
             ->get(['work_order_id', 'wip_part_id']);
 
         if ($plannedReassigned->isNotEmpty()) {

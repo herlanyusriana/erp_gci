@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Api;
 
+use App\Models\Location;
 use App\Models\Machine;
 use App\Models\MaterialIssue;
 use App\Models\MaterialIssueItem;
@@ -102,6 +103,13 @@ class ProductionReceiptApiTest extends TestCase
 
     public function test_confirm_creates_a_receipt(): void
     {
+        $location = Location::create([
+            'code' => $this->machine->machine_code,
+            'name' => 'Area Mesin Test',
+            'type' => Location::TYPE_MACHINE,
+            'is_active' => true,
+        ]);
+
         $issueItem = $this->seedReceiptFixture('TEST-R1');
 
         $response = $this->postJson('/api/receipts/confirm', [
@@ -111,11 +119,13 @@ class ProductionReceiptApiTest extends TestCase
 
         $response->assertOk()
             ->assertJsonPath('ok', true)
-            ->assertJsonStructure(['data' => ['id', 'tag', 'part', 'machine_id', 'received_at']]);
+            ->assertJsonPath('data.location_code', $location->code)
+            ->assertJsonStructure(['data' => ['id', 'tag', 'part', 'machine_id', 'location_code', 'received_at']]);
 
         $this->assertDatabaseHas('production_material_receipts', [
             'material_issue_item_id' => $issueItem->id,
             'machine_id' => $this->machine->id,
+            'location_code' => $location->code,
             'tag' => 'TEST-R1',
         ]);
     }

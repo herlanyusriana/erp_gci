@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\DeliveryScan;
+use App\Models\Location;
 use App\Models\Part;
 use App\Models\ProductionMaterialReceipt;
 use Illuminate\Database\Query\Builder;
@@ -28,6 +29,8 @@ final class WipInventoryService
     public const CATEGORY_WIP_FG = 'wip_fg';
 
     public const CATEGORY_MATERIAL = 'material';
+
+    public const CATEGORY_ALL = 'all';
 
     /** Stok awal: seluruh penerimaan & konsumsi sebelum tanggal filter. */
     public function beginningStock(int $machineId, int $partId, string $date): float
@@ -90,11 +93,23 @@ final class WipInventoryService
     /**
      * Kartu stok untuk satu rentang tanggal, dikelompokkan per mesin + part + UOM.
      *
-     * @param  string|null  $category  self::CATEGORY_WIP_FG, self::CATEGORY_MATERIAL, atau null untuk semua
+     * @param  string|null  $category  self::CATEGORY_ALL (gabungan WIP/FG output & Material input), self::CATEGORY_WIP_FG, self::CATEGORY_MATERIAL, atau null untuk pemanggil lama
      * @return list<array<string, mixed>>
      */
     public function forRange(string $from, string $to, ?int $machineId = null, ?string $category = null): array
     {
+        if ($category === self::CATEGORY_ALL) {
+            $rows = array_merge(
+                $this->buildRows($this->outputBuckets($machineId, $from, $to), $machineId, self::CATEGORY_WIP_FG),
+                $this->buildRows($this->inputBuckets($machineId, $from, $to), $machineId, self::CATEGORY_MATERIAL),
+            );
+
+            usort($rows, fn (array $a, array $b): int => [$a['machine_name'], $a['part_number'], $a['uom']]
+                <=> [$b['machine_name'], $b['part_number'], $b['uom']]);
+
+            return $rows;
+        }
+
         // WIP & FG memakai model output (mesin pembuat); raw material dan
         // pemanggil lama memakai model input (mesin penerima/pemakai).
         $buckets = $category === self::CATEGORY_WIP_FG
@@ -206,7 +221,8 @@ final class WipInventoryService
         }
 
         $partIds = array_values(array_unique(array_column($buckets, 'part_id')));
-        $machines = $this->machines($machineId);
+        $locationsByCode = $this->machineLocationsByCode();
+        $machines = $this->machines($machineId, $locationsByCode);
         $parts = Part::query()
             ->whereIn('id', $partIds)
             ->with('partType:id,code')
@@ -227,11 +243,18 @@ final class WipInventoryService
             $beginningQty = round((float) $bucket['beginning_qty'], 4);
             $receivedQty = round((float) $bucket['qty'], 4);
             $issuedQty = round((float) $bucket['issued_qty'], 4);
+            $machineMeta = $machines[(int) $bucket['machine_id']] ?? null;
+            $locationCode = ($bucket['location_code'] ?? null) ?: ($machineMeta['location_code'] ?? null);
+            $locationName = $locationCode !== null
+                ? ($locationsByCode[mb_strtolower((string) $locationCode)]['name'] ?? $machineMeta['location_name'] ?? null)
+                : ($machineMeta['location_name'] ?? null);
 
             $rows[] = [
                 'machine_id' => (int) $bucket['machine_id'],
-                'machine_name' => $machines[(int) $bucket['machine_id']]['machine_name'] ?? '—',
-                'machine_code' => $machines[(int) $bucket['machine_id']]['machine_code'] ?? null,
+                'machine_name' => $machineMeta['machine_name'] ?? '—',
+                'machine_code' => $machineMeta['machine_code'] ?? null,
+                'location_code' => $locationCode,
+                'location_name' => $locationName,
                 'part_id' => $pid,
                 'part_number' => $part?->part_number,
                 'part_name' => $part?->part_name,
@@ -258,7 +281,7 @@ final class WipInventoryService
      * Rincian per nota untuk satu kombinasi mesin + part pada satu rentang.
      *
      * @return array{
-     *     machine: array{id: int, name: string, code: string|null},
+     *     machine: array{id: int, name: string, code: string|null, location_code: string|null, location_name: string|null},
      *     part: array{id: int, number: string|null, name: string|null, model: string|null, size: string|null, type: string|null},
      *     uom: string|null,
      *     from: string,
@@ -290,6 +313,22 @@ final class WipInventoryService
             $issuedRows = $this->detailIssued($machineId, $partId, $from, $to);
         }
 
+        $locationsByCode = $this->machineLocationsByCode();
+        $machineMeta = $this->machines($machineId, $locationsByCode)[$machineId] ?? null;
+        $receiptLocationCode = ! in_array($partType, ['WIP', 'FG'], true)
+            ? ProductionMaterialReceipt::query()
+                ->where('machine_id', $machineId)
+                ->where('part_id', $partId)
+                ->where('transfer_status', 'transferred')
+                ->whereNotNull('location_code')
+                ->orderByDesc('received_at')
+                ->value('location_code')
+            : null;
+        $locationCode = $receiptLocationCode ?: ($machineMeta['location_code'] ?? ($machine->machine_code ?? null));
+        $locationName = $locationCode !== null
+            ? ($locationsByCode[mb_strtolower((string) $locationCode)]['name'] ?? $machineMeta['location_name'] ?? null)
+            : ($machineMeta['location_name'] ?? null);
+
         $sum = fn (array $rows): float => round(array_sum(array_column($rows, 'qty')), 4);
 
         return [
@@ -297,6 +336,8 @@ final class WipInventoryService
                 'id' => (int) $machineId,
                 'name' => $machine->machine_name ?? '—',
                 'code' => $machine->machine_code ?? null,
+                'location_code' => $locationCode,
+                'location_name' => $locationName,
             ],
             'part' => [
                 'id' => (int) $partId,
@@ -333,6 +374,7 @@ final class WipInventoryService
             ->selectRaw('r.machine_id, r.part_id, r.uom, SUM(r.qty) AS qty')
             ->selectRaw('MAX(COALESCE(mii.invoice, r.invoice)) AS invoice')
             ->selectRaw('MAX(COALESCE(mii.supplier, r.supplier)) AS supplier')
+            ->selectRaw('MAX(r.location_code) AS location_code')
             ->get()
             ->mapWithKeys(fn ($row) => [
                 $this->bucketKey($row->machine_id, $row->part_id, $row->uom) => [
@@ -342,6 +384,7 @@ final class WipInventoryService
                     'qty' => (float) $row->qty,
                     'invoice' => $row->invoice,
                     'supplier' => $row->supplier,
+                    'location_code' => $row->location_code,
                 ],
             ])
             ->all();
@@ -929,17 +972,44 @@ final class WipInventoryService
     }
 
     /**
-     * @return array<int, array{machine_name: string, machine_code: string|null}>
+     * @param  array<string, array{code: string, name: string}>|null  $locationsByCode
+     * @return array<int, array{machine_name: string, machine_code: string|null, location_code: string|null, location_name: string|null}>
      */
-    private function machines(?int $machineId): array
+    private function machines(?int $machineId, ?array $locationsByCode = null): array
     {
+        $locationsByCode ??= $this->machineLocationsByCode();
+
         return DB::table('machines')
             ->when($machineId !== null, fn ($q) => $q->where('id', $machineId))
             ->get(['id', 'machine_name', 'machine_code'])
-            ->mapWithKeys(fn ($m): array => [(int) $m->id => [
-                'machine_name' => (string) $m->machine_name,
-                'machine_code' => $m->machine_code,
-            ]])
+            ->mapWithKeys(function ($m) use ($locationsByCode): array {
+                $loc = $locationsByCode[mb_strtolower((string) $m->machine_code)] ?? null;
+
+                return [(int) $m->id => [
+                    'machine_name' => (string) $m->machine_name,
+                    'machine_code' => $m->machine_code,
+                    'location_code' => $loc['code'] ?? ($m->machine_code ?: null),
+                    'location_name' => $loc['name'] ?? ($m->machine_name ?: null),
+                ]];
+            })
+            ->all();
+    }
+
+    /**
+     * @return array<string, array{code: string, name: string}>
+     */
+    private function machineLocationsByCode(): array
+    {
+        return Location::query()
+            ->where('type', Location::TYPE_MACHINE)
+            ->orderBy('id')
+            ->get(['code', 'name'])
+            ->mapWithKeys(fn (Location $loc): array => [
+                mb_strtolower((string) $loc->code) => [
+                    'code' => (string) $loc->code,
+                    'name' => (string) $loc->name,
+                ],
+            ])
             ->all();
     }
 }

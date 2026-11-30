@@ -20,8 +20,6 @@ use Inertia\Response;
  */
 class ProductionReceiptController extends Controller
 {
-    public const TABS = [WipInventoryService::CATEGORY_WIP_FG, WipInventoryService::CATEGORY_MATERIAL];
-
     public function __construct(
         private WipInventoryService $wipInventory,
     ) {}
@@ -41,9 +39,6 @@ class ProductionReceiptController extends Controller
             ? (int) $selectedMachineId
             : null;
 
-        $tab = (string) $request->input('tab', WipInventoryService::CATEGORY_WIP_FG);
-        $tab = in_array($tab, self::TABS, true) ? $tab : WipInventoryService::CATEGORY_WIP_FG;
-
         $today = now($timezone)->toDateString();
         $from = (string) ($request->input('from') ?: Carbon::parse($today, $timezone)->startOfMonth()->toDateString());
         $to = (string) ($request->input('to') ?: $today);
@@ -53,13 +48,11 @@ class ProductionReceiptController extends Controller
             [$from, $to] = [$to, $from];
         }
 
-        $rows = $this->wipInventory->forRange($from, $to, $machineId, $tab);
+        $rows = $this->wipInventory->forRange($from, $to, $machineId, WipInventoryService::CATEGORY_ALL);
 
         return Inertia::render('Production/Receipt/Index', [
             'machines' => $machines,
             'selectedMachineId' => $machineId,
-            'tab' => $tab,
-            'tabs' => self::TABS,
             'from' => $from,
             'to' => $to,
             'rows' => $rows,

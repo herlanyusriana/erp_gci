@@ -11,7 +11,7 @@ use Illuminate\Validation\ValidationException;
 class ProductionMaterialReceipt extends Model
 {
     protected $fillable = [
-        'material_issue_item_id', 'tag', 'part_id', 'machine_id',
+        'material_issue_item_id', 'tag', 'part_id', 'machine_id', 'location_code',
         'received_by', 'operator_name', 'received_at', 'notes',
         'transfer_status', 'work_order_id', 'work_order_item_id', 'part_stock_id',
         'qty', 'qty_consumed', 'uom', 'invoice', 'supplier',

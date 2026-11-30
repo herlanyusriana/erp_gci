@@ -13,6 +13,8 @@ interface WipRow {
     machine_id: number;
     machine_name: string;
     machine_code: string | null;
+    location_code: string | null;
+    location_name: string | null;
     part_id: number;
     part_number: string | null;
     part_name: string | null;
@@ -31,35 +33,38 @@ interface WipRow {
 const props = defineProps<{
     machines: Machine[];
     selectedMachineId: number | null;
-    tab: string;
-    tabs: string[];
     from: string;
     to: string;
     rows: WipRow[];
     timezone: string;
 }>();
 
-const tab = ref(props.tab);
 const from = ref(props.from);
 const to = ref(props.to);
 const machineId = ref(props.selectedMachineId ?? '');
 
 function applyFilters() {
     router.get(route('production-receipts.index'), {
-        tab: tab.value,
         from: from.value || undefined,
         to: to.value || undefined,
         machine_id: machineId.value || undefined,
     }, { preserveState: true, replace: true });
 }
 
-watch([tab, from, to, machineId], applyFilters);
+watch([from, to, machineId], applyFilters);
 
 const fmt = (n: number | null | undefined) =>
     n == null ? '—' : Number(n).toLocaleString(locale.value, { maximumFractionDigits: 4 });
 
-const tabLabel = (value: string) =>
-    value === 'material' ? t('production.wipTabMaterial') : t('production.wipTabWipFg');
+function partTypeBadge(type: string | null): { label: string; cls: string } {
+    if (type === 'FG') {
+        return { label: t('production.finishedGood'), cls: 'bg-success/15 text-success-ink' };
+    }
+    if (type === 'WIP') {
+        return { label: t('production.wipPart'), cls: 'bg-primary/10 text-primary' };
+    }
+    return { label: t('production.rawMaterial'), cls: 'bg-warning/15 text-warning-ink' };
+}
 </script>
 
 <template>
@@ -76,18 +81,6 @@ const tabLabel = (value: string) =>
                 <span class="font-semibold tabular-nums text-ink-primary">{{ rows.length }}</span>
                 <span class="text-ink-secondary">{{ t('production.wipRows') }}</span>
             </div>
-        </div>
-
-        <!-- Tab kategori -->
-        <div class="mb-4 inline-flex rounded-xl border border-borderline bg-surface p-1">
-            <button
-                v-for="value in tabs"
-                :key="value"
-                type="button"
-                class="rounded-lg px-4 py-2 text-sm font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-                :class="tab === value ? 'bg-primary text-white' : 'text-ink-secondary hover:bg-primary-light'"
-                @click="tab = value"
-            >{{ tabLabel(value) }}</button>
         </div>
 
         <!-- Filter periode & mesin -->
@@ -115,6 +108,7 @@ const tabLabel = (value: string) =>
                 <thead class="bg-background">
                     <tr class="text-left text-xs font-semibold uppercase tracking-wide text-ink-secondary">
                         <th scope="col" class="px-4 py-3">{{ t('production.machineName') }}</th>
+                        <th scope="col" class="px-4 py-3">{{ t('production.machineLocation') }}</th>
                         <th scope="col" class="px-4 py-3">{{ t('production.materialInfo') }}</th>
                         <th scope="col" class="px-4 py-3">{{ t('production.invoiceSupplier') }}</th>
                         <th scope="col" class="px-4 py-3 text-right">{{ t('production.beginningStock') }}</th>
@@ -131,14 +125,22 @@ const tabLabel = (value: string) =>
                             <div class="text-xs text-ink-secondary">{{ r.machine_code ?? '—' }}</div>
                         </td>
                         <td class="px-4 py-3 align-top">
+                            <span class="inline-flex rounded bg-background px-2 py-0.5 text-xs font-medium text-ink-primary">
+                                {{ r.location_code ?? '—' }}
+                            </span>
+                            <div v-if="r.location_name && r.location_name !== r.machine_name" class="mt-0.5 text-xs text-ink-secondary">
+                                {{ r.location_name }}
+                            </div>
+                        </td>
+                        <td class="px-4 py-3 align-top">
                             <div class="flex items-center gap-1.5 text-ink-primary">
                                 <span class="font-medium">{{ r.part_number ?? '—' }}</span>
                                 <span
                                     v-if="r.part_type"
                                     class="rounded px-1.5 py-0.5 text-[10px] font-bold uppercase"
-                                    :class="r.part_type === 'FG' ? 'bg-success/15 text-success-ink' : 'bg-primary/10 text-primary'"
+                                    :class="partTypeBadge(r.part_type).cls"
                                 >
-                                    {{ r.part_type === 'FG' ? t('production.finishedGood') : t('production.wipPart') }}
+                                    {{ partTypeBadge(r.part_type).label }}
                                 </span>
                             </div>
                             <div class="text-xs text-ink-secondary">{{ r.part_name ?? '' }}</div>
@@ -168,7 +170,7 @@ const tabLabel = (value: string) =>
                         </td>
                     </tr>
                     <tr v-if="rows.length === 0">
-                        <td colspan="8" class="px-4 py-12 text-center text-sm text-ink-secondary">{{ t('production.wipNoRows') }}</td>
+                        <td colspan="9" class="px-4 py-12 text-center text-sm text-ink-secondary">{{ t('production.wipNoRows') }}</td>
                     </tr>
                 </tbody>
             </table>

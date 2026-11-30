@@ -14,7 +14,7 @@ interface InvoiceRow {
 }
 
 interface Detail {
-    machine: { id: number; name: string; code: string | null };
+    machine: { id: number; name: string; code: string | null; location_code: string | null; location_name: string | null };
     part: { id: number; number: string | null; name: string | null; model: string | null; size: string | null; type: string | null };
     uom: string | null;
     from: string;
@@ -57,6 +57,9 @@ const fmt = (n: number | null | undefined) =>
             </p>
             <div class="mt-2 flex flex-wrap gap-1 text-[11px] text-ink-secondary">
                 <span v-if="detail.part.type" class="rounded bg-primary/10 px-1.5 py-0.5 font-semibold uppercase text-primary">{{ detail.part.type }}</span>
+                <span v-if="detail.machine.location_code" class="rounded bg-background px-1.5 py-0.5 font-medium text-ink-primary">
+                    {{ t('production.machineLocation') }}: {{ detail.machine.location_code }}
+                </span>
                 <span v-if="detail.part.model" class="rounded bg-background px-1.5 py-0.5">{{ detail.part.model }}</span>
                 <span v-if="detail.part.size" class="rounded bg-background px-1.5 py-0.5">{{ detail.part.size }}</span>
             </div>

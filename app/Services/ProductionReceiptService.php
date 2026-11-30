@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\ConfigMaster;
+use App\Models\Location;
 use App\Models\Machine;
 use App\Models\MaterialIssue;
 use App\Models\MaterialIssueItem;
@@ -261,12 +262,28 @@ class ProductionReceiptService
                 'tag' => $issueItem->tag,
                 'part_id' => $issueItem->part_id,
                 'machine_id' => $machineId,
+                'location_code' => $this->resolveMachineLocationCode($machine),
                 'received_by' => $userId,
                 'operator_name' => $cleanOperator,
                 'received_at' => now(),
                 'notes' => $notes,
             ]);
         });
+    }
+
+    private function resolveMachineLocationCode(Machine $machine): ?string
+    {
+        $locationCode = Location::query()
+            ->where('type', Location::TYPE_MACHINE)
+            ->whereRaw('LOWER(code) = ?', [mb_strtolower((string) $machine->machine_code)])
+            ->orderBy('id')
+            ->value('code');
+
+        if ($locationCode !== null && $locationCode !== '') {
+            return (string) $locationCode;
+        }
+
+        return $machine->machine_code !== '' ? $machine->machine_code : null;
     }
 
     /**

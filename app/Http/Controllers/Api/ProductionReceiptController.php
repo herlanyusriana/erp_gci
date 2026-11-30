@@ -67,6 +67,7 @@ class ProductionReceiptController extends Controller
                         'id' => $first->id,
                         'count' => count($receipts),
                         'machine_id' => (int) $data['machine_id'],
+                        'location_code' => $first->location_code,
                         'tag' => implode(', ', array_map(fn ($r) => $r->tag, $receipts)),
                         'part_id' => $first->part_id,
                         'part' => $first->part ? [
@@ -78,6 +79,7 @@ class ProductionReceiptController extends Controller
                         'receipts' => array_map(fn ($r) => [
                             'id' => $r->id,
                             'material_issue_item_id' => $r->material_issue_item_id,
+                            'location_code' => $r->location_code,
                             'tag' => $r->tag,
                             'part_id' => $r->part_id,
                         ], $receipts),
@@ -111,6 +113,7 @@ class ProductionReceiptController extends Controller
                         'size' => $receipt->part->size,
                     ] : null,
                     'machine_id' => $receipt->machine_id,
+                    'location_code' => $receipt->location_code,
                     'received_by' => $receipt->received_by,
                     'operator_name' => $receipt->operator_name,
                     'received_at' => $receipt->received_at?->toIso8601String(),
@@ -190,6 +193,7 @@ class ProductionReceiptController extends Controller
                     'size' => $receipt->part->size,
                 ] : null,
                 'machine_id' => $receipt->machine_id,
+                'location_code' => $receipt->location_code,
                 'received_by' => $receipt->received_by,
                 'operator_name' => $receipt->operator_name,
                 'receiver_name' => $receipt->operator_name ?: $receipt->receiver?->name,

@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\Location;
 use App\Models\Machine;
 use App\Models\MaterialIssue;
 use App\Models\MaterialIssueItem;
@@ -581,27 +582,74 @@ class WipInventoryTest extends TestCase
         $this->assertEqualsWithDelta(400.0, (float) $row['ending_qty'], 1e-6);
     }
 
-    public function test_index_page_exposes_two_tabs_and_period_filters(): void
+    public function test_index_page_unifies_wip_fg_and_machine_material_with_machine_location(): void
     {
+        Location::create([
+            'code' => $this->machine->machine_code,
+            'name' => 'Lokasi Mesin Test',
+            'type' => Location::TYPE_MACHINE,
+            'is_active' => true,
+        ]);
+
+        $wipPart = Part::whereHas('partType', fn ($q) => $q->whereRaw('UPPER(code) = ?', ['WIP']))->firstOrFail();
+
+        ProductionResult::create([
+            'work_order_id' => $this->wo->id,
+            'parent_part_id' => $wipPart->id,
+            'machine_id' => $this->machine->id,
+            'result_date' => '2026-10-30',
+            'shift' => '1',
+            'qty_good' => 40,
+            'qty_reject' => 0,
+            'uom' => 'KGM',
+            'label_status' => 'pending',
+        ]);
         $this->receipt('2026-10-30', 100);
 
         $this->get(route('production-receipts.index', [
-            'tab' => WipInventoryService::CATEGORY_MATERIAL,
             'from' => '2026-10-01',
             'to' => '2026-10-31',
+            'machine_id' => $this->machine->id,
         ]))->assertOk()
-            ->assertInertia(fn (AssertableInertia $page) => $page
-                ->component('Production/Receipt/Index')
-                ->where('tab', WipInventoryService::CATEGORY_MATERIAL)
-                ->where('from', '2026-10-01')
-                ->where('to', '2026-10-31')
-                ->has('tabs', 2)
-                ->has('rows')
-                ->missing('stockRows'));
+            ->assertInertia(function (AssertableInertia $page) use ($wipPart): void {
+                $page->component('Production/Receipt/Index')
+                    ->where('from', '2026-10-01')
+                    ->where('to', '2026-10-31')
+                    ->missing('tab')
+                    ->missing('tabs')
+                    ->missing('stockRows')
+                    ->has('rows', 2);
+
+                $rows = collect($page->toArray()['props']['rows']);
+                $materialRow = $rows->firstWhere('part_id', $this->part->id);
+                $wipRow = $rows->firstWhere('part_id', $wipPart->id);
+
+                $this->assertNotNull($materialRow);
+                $this->assertNotNull($wipRow);
+                $this->assertSame('MATERIAL', $materialRow['part_type']);
+                $this->assertSame($this->machine->machine_code, $materialRow['location_code']);
+                $this->assertSame('Lokasi Mesin Test', $materialRow['location_name']);
+                $this->assertSame($this->machine->machine_code, $wipRow['location_code']);
+            });
+
+        // Raw material yang diterima di mesin tidak pindah ke Stock -> Tab WIP.
+        $this->get(route('stocks.index', ['tab' => 'wip']))
+            ->assertOk()
+            ->assertInertia(function (AssertableInertia $page): void {
+                $rows = collect($page->toArray()['props']['stocks']['data'] ?? []);
+                $this->assertFalse($rows->contains('part_id', $this->part->id));
+            });
     }
 
     public function test_detail_accepts_a_date_range(): void
     {
+        Location::create([
+            'code' => $this->machine->machine_code,
+            'name' => 'Area Detail Mesin',
+            'type' => Location::TYPE_MACHINE,
+            'is_active' => true,
+        ]);
+
         $this->receipt('2026-10-28', 100);
         $this->receipt('2026-10-30', 50);
 
@@ -615,6 +663,8 @@ class WipInventoryTest extends TestCase
                 ->component('Production/Receipt/Detail')
                 ->where('detail.from', '2026-10-28')
                 ->where('detail.to', '2026-10-30')
+                ->where('detail.machine.location_code', $this->machine->machine_code)
+                ->where('detail.machine.location_name', 'Area Detail Mesin')
                 ->where('detail.totals.received', 150));
     }
 

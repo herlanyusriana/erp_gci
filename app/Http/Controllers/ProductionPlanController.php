@@ -544,10 +544,8 @@ class ProductionPlanController extends Controller
 
         $fgParts = Part::query()
             ->where('is_active', true)
-            ->where(function ($q): void {
-                $q->whereHas('partType', fn ($t) => $t->whereRaw('LOWER(code) = ?', ['fg']))
-                    ->orWhereHas('bom', fn ($b) => $b->where('is_active', true));
-            })
+            ->whereHas('bom', fn ($b) => $b->where('is_active', true))
+            ->whereHas('partType', fn ($t): mixed => $t->whereRaw('LOWER(code) IN (?, ?)', ['fg', 'wip']))
             ->orderBy('part_number')
             ->get(['id', 'part_number', 'part_name', 'model', 'part_type_id']);
 

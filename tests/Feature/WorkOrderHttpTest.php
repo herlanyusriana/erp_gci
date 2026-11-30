@@ -4,11 +4,13 @@ namespace Tests\Feature;
 
 use App\Models\Part;
 use App\Models\PartStock;
+use App\Models\PartType;
 use App\Models\User;
 use App\Models\WorkOrder;
 use App\Models\WorkOrderMaterialBooking;
 use Illuminate\Foundation\Http\Middleware\ValidateCsrfToken;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Inertia\Testing\AssertableInertia as Assert;
 use Tests\TestCase;
 
 class WorkOrderHttpTest extends TestCase
@@ -123,5 +125,29 @@ class WorkOrderHttpTest extends TestCase
 
         $available = PartStock::where('part_id', $fg->id)->where('qty', '>', 0)->sum('qty');
         $this->assertEqualsWithDelta(0.0, (float) $available, 0.001);
+    }
+
+    public function test_create_excludes_fg_without_active_bom_and_store_returns_validation_error_instead_of_422(): void
+    {
+        $fgType = PartType::query()->whereRaw('LOWER(code) = ?', ['fg'])->firstOrFail();
+        $fgWithoutBom = Part::create([
+            'part_number' => 'FG-NO-BOM-'.uniqid(),
+            'part_name' => 'FG Without Active BOM',
+            'part_type_id' => $fgType->id,
+            'is_active' => true,
+        ]);
+
+        $this->get(route('work-orders.create'))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Production/WorkOrder/Create')
+                ->where('fgParts', fn ($parts): bool => ! collect($parts)->contains('id', $fgWithoutBom->id)));
+
+        $this->post(route('work-orders.store'), [
+            'part_id' => $fgWithoutBom->id,
+            'qty' => 10,
+            'planned_date' => now()->toDateString(),
+        ])->assertRedirect()
+            ->assertSessionHasErrors(['part_id']);
     }
 }

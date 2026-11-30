@@ -236,7 +236,11 @@ class WoService
     public function createWorkOrder(int $partId, float $qty, ?string $plannedDate, ?string $remarks, int $creatorId): array
     {
         $bom = $this->activeBomFor($partId);
-        abort_unless($bom !== null, 422, __('Belum ada BOM aktif untuk part ini.'));
+        if ($bom === null) {
+            throw ValidationException::withMessages([
+                'part_id' => __('Belum ada BOM aktif untuk part ini.'),
+            ]);
+        }
 
         $fgKey = $bom->part?->part_number ?? (string) $bom->part_id;
         $requirements = $this->buildRequirements($bom->items, $qty, $fgKey);

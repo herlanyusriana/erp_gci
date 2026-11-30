@@ -1896,4 +1896,59 @@ class MaterialIssueApiTest extends TestCase
             'operator_name' => 'Andi Produksi',
         ]);
     }
+
+    public function test_existing_ea_stock_tag_resolves_as_pcs_and_releases_for_pcs_bom_item(): void
+    {
+        $wo = $this->createWorkOrder();
+        $this->actingAsApi();
+
+        $screw = Part::where('part_number', '4000W4A003A')->firstOrFail();
+        $screwItem = $wo->items()->where('child_part_id', $screw->id)->firstOrFail();
+        $this->assertSame('PCS', strtoupper((string) $screwItem->uom_rm));
+
+        PartStock::create([
+            'part_id' => $screw->id,
+            'tag' => 'TAG-4000W4A003A-EA',
+            'qty' => (float) $screwItem->qty_required,
+            'qty_unit' => 'EA',
+            'received_at' => now(),
+        ]);
+
+        $this->postJson('/api/stock-tags/resolve', [
+            'tag' => 'TAG-4000W4A003A-EA',
+            'part_id' => $screw->id,
+        ])
+            ->assertOk()
+            ->assertJsonPath('data.uom', 'PCS');
+
+        $context = $this->getJson("/api/work-orders/{$wo->id}/release-context")
+            ->assertOk()
+            ->json('data.items');
+
+        $row = collect($context)->firstWhere('work_order_item_id', $screwItem->id);
+        $this->assertNotNull($row);
+        $this->assertSame('PCS', $row['uom']);
+        $this->assertSame('available', $row['stock_state']);
+        $tag = collect($row['recommended_tags'])->firstWhere('tag', 'TAG-4000W4A003A-EA');
+        $this->assertNotNull($tag);
+        $this->assertSame('PCS', $tag['uom']);
+
+        $this->postJson("/api/work-orders/{$wo->id}/release", [
+            'idempotency_key' => 'ea-pcs-equiv-release',
+            'items' => [[
+                'work_order_item_id' => $screwItem->id,
+                'scans' => [[
+                    'tag' => 'TAG-4000W4A003A-EA',
+                    'part_id' => $screw->id,
+                    'qty' => (float) $screwItem->qty_required,
+                ]],
+            ]],
+        ])->assertOk();
+
+        $this->assertDatabaseHas('work_order_material_bookings', [
+            'work_order_item_id' => $screwItem->id,
+            'tag' => 'TAG-4000W4A003A-EA',
+            'status' => 'booked',
+        ]);
+    }
 }

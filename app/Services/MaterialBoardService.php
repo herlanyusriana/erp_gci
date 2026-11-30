@@ -35,7 +35,8 @@ class MaterialBoardService
      */
     public function details(int $partId, string $date, ?string $uom): array
     {
-        $uom = UomCatalog::normalize($uom);
+        $uom = UomCatalog::canonical($uom);
+        $equivalentUoms = UomCatalog::equivalentCodes($uom);
 
         $rows = DB::table('work_order_items as woi')
             ->join('work_orders as wo', 'wo.id', '=', 'woi.work_order_id')
@@ -54,7 +55,7 @@ class MaterialBoardService
                 ->whereColumn('sibling.work_order_id', 'woi.work_order_id')
                 ->whereColumn('sibling.parent_part_id', 'woi.child_part_id')
                 ->whereRaw("UPPER(COALESCE(sibling.source, '')) <> 'SUBCON'"))
-            ->when($uom !== null, fn ($q) => $q->whereRaw("UPPER(TRIM(COALESCE(woi.uom_rm, ''))) = ?", [$uom]))
+            ->when($equivalentUoms !== [], fn ($q) => $q->whereIn(DB::raw("UPPER(TRIM(COALESCE(woi.uom_rm, '')))"), $equivalentUoms))
             ->orderBy('wo.wo_no')
             ->get([
                 'wo.id as work_order_id',
@@ -94,7 +95,7 @@ class MaterialBoardService
                 'required_qty' => $required,
                 'issued_qty' => $issued,
                 'remaining_qty' => round(max(0.0, $required - $issued), 4),
-                'uom' => UomCatalog::normalize((string) $row->uom_rm),
+                'uom' => UomCatalog::canonical((string) $row->uom_rm),
                 'fg_part' => $row->fg_part_number === null ? null : [
                     'part_number' => $row->fg_part_number,
                     'part_name' => $row->fg_part_name,
@@ -281,15 +282,17 @@ class MaterialBoardService
         $rows = [];
 
         foreach ($required as $row) {
-            $key = $this->key((int) $row->part_id, UomCatalog::normalize((string) $row->uom));
-            $rows[$key] ??= $this->emptyRow((int) $row->part_id, UomCatalog::normalize((string) $row->uom));
+            $canonicalUom = UomCatalog::canonical((string) $row->uom);
+            $key = $this->key((int) $row->part_id, $canonicalUom);
+            $rows[$key] ??= $this->emptyRow((int) $row->part_id, $canonicalUom);
             $rows[$key]['required_qty'] += (float) $row->required_qty;
             $rows[$key]['wo_count'] += (int) $row->wo_count;
         }
 
         foreach ($issued as $row) {
-            $key = $this->key((int) $row->part_id, UomCatalog::normalize((string) $row->uom));
-            $rows[$key] ??= $this->emptyRow((int) $row->part_id, UomCatalog::normalize((string) $row->uom));
+            $canonicalUom = UomCatalog::canonical((string) $row->uom);
+            $key = $this->key((int) $row->part_id, $canonicalUom);
+            $rows[$key] ??= $this->emptyRow((int) $row->part_id, $canonicalUom);
             $rows[$key]['issued_qty'] += (float) $row->issued_qty;
         }
 

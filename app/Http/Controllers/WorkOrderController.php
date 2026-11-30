@@ -197,12 +197,12 @@ class WorkOrderController extends Controller
             return [];
         }
 
-        $normalized = UomCatalog::normalize($uom);
+        $equivalent = UomCatalog::equivalentCodes($uom);
 
         return PartStock::query()
             ->whereIn('part_id', $partIds)
             ->where('qty', '>', 0)
-            ->when($normalized !== null, fn ($q) => $q->whereRaw('UPPER(COALESCE(qty_unit, \'\')) = ?', [$normalized]))
+            ->when($equivalent !== [], fn ($q) => $q->whereIn(DB::raw('UPPER(COALESCE(qty_unit, \'\'))'), $equivalent))
             ->with([
                 'receive:id,invoice_no,arrival_item_id',
                 'receive.arrivalItem:id,arrival_id',
@@ -216,7 +216,7 @@ class WorkOrderController extends Controller
             ->map(fn ($rows) => $rows->map(fn ($stock) => [
                 'tag' => $stock->tag,
                 'qty' => round((float) $stock->qty, 4),
-                'uom' => UomCatalog::normalize((string) $stock->qty_unit),
+                'uom' => UomCatalog::canonical((string) $stock->qty_unit),
                 'received_at' => $stock->received_at?->toIso8601String(),
                 'invoice' => $stock->receive?->invoice_no,
                 'supplier' => $stock->receive?->arrivalItem?->arrival?->supplier?->supplier_name,

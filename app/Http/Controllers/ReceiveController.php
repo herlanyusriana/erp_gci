@@ -272,7 +272,7 @@ class ReceiveController extends Controller
             $partId = $this->receiveService->resolvePartId($arrivalItem);
 
             foreach ($validated['tags'] as $tagData) {
-                if (strtoupper((string) $tagData['qty_unit']) !== $goodsUnit) {
+                if (! UomCatalog::areEquivalent((string) $tagData['qty_unit'], $goodsUnit)) {
                     throw ValidationException::withMessages([
                         'tags' => __('Unit qty tidak sesuai. Item ini menggunakan unit :unit.', ['unit' => $goodsUnit]),
                     ]);

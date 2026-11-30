@@ -63,9 +63,9 @@ class ReleaseContextService
 
         $parts = Part::query()->whereIn('id', $allPartIds)->get(['id', 'part_number', 'part_name', 'model', 'size'])->keyBy('id');
 
-        // Stok dan tag dikelompokkan per satuan: agregat KGM tidak boleh dicampur PCS.
+        // Stok dan tag dikelompokkan per satuan: agregat KGM tidak boleh dicampur PCS (EA == PCS).
         $stockByUom = [];
-        foreach ($leafItems->groupBy(fn ($it) => UomCatalog::normalize((string) $it->uom_rm) ?? '') as $uomKey => $groupItems) {
+        foreach ($leafItems->groupBy(fn ($it) => UomCatalog::canonical((string) $it->uom_rm) ?? '') as $uomKey => $groupItems) {
             $ids = $groupItems
                 ->flatMap(fn ($it) => $allowedByItem[$it->id])
                 ->map(fn ($id) => (int) $id)
@@ -99,7 +99,7 @@ class ReleaseContextService
         foreach ($leafItems as $it) {
             $allowedIds = $allowedByItem[$it->id];
             $mainId = (int) $it->child_part_id;
-            $uom = UomCatalog::normalize((string) $it->uom_rm);
+            $uom = UomCatalog::canonical((string) $it->uom_rm);
             $stock = $stockByUom[$uom ?? ''] ?? [];
 
             $allowed = collect($allowedIds)->map(fn ($id) => [
@@ -294,7 +294,7 @@ class ReleaseContextService
                 'part_name' => $it->parentPart?->part_name ?? $it->parent_part_name,
                 'model' => $it->parentPart?->model,
                 'available_qty' => round($avail, 4),
-                'uom' => UomCatalog::normalize((string) $it->parent_uom) ?? UomCatalog::PIECE,
+                'uom' => UomCatalog::canonical((string) $it->parent_uom) ?? UomCatalog::PIECE,
             ];
         }
 

@@ -267,7 +267,7 @@ class ReceiveMaterialService
      */
     private function stockContribution(IncomingReceive $receive): array
     {
-        $unit = UomCatalog::normalize($receive->qty_unit ?? $receive->arrivalItem?->unit_goods);
+        $unit = UomCatalog::canonical($receive->qty_unit ?? $receive->arrivalItem?->unit_goods);
         $qty = (float) $receive->qty;
 
         if ($unit !== null && ! UomCatalog::isWeight($unit) && $qty > 0) {
@@ -438,9 +438,9 @@ class ReceiveMaterialService
             ->whereIn('part_id', $ids)
             ->where('status', WorkOrderMaterialBooking::STATUS_BOOKED);
 
-        $normalized = UomCatalog::normalize($uom);
-        if ($normalized !== null) {
-            $q->whereRaw('UPPER(COALESCE(uom, \'\')) = ?', [$normalized]);
+        $equivalent = UomCatalog::equivalentCodes($uom);
+        if ($equivalent !== []) {
+            $q->whereIn(DB::raw("UPPER(COALESCE(uom, ''))"), $equivalent);
         }
 
         $totals = $q->groupBy('part_id')
@@ -481,11 +481,12 @@ class ReceiveMaterialService
      */
     public function availableFifo(int $partId, ?string $uom = null): float
     {
+        $equivalent = UomCatalog::equivalentCodes($uom);
         $stock = (float) PartStock::query()
             ->where('part_id', $partId)
             ->where('qty', '>', 0)
-            ->when(UomCatalog::normalize($uom) !== null, fn ($q) => $q
-                ->whereRaw('UPPER(COALESCE(qty_unit, \'\')) = ?', [UomCatalog::normalize($uom)]))
+            ->when($equivalent !== [], fn ($q) => $q
+                ->whereIn(DB::raw("UPPER(COALESCE(qty_unit, ''))"), $equivalent))
             ->sum('qty');
 
         $booked = $this->bookedQtyBatch([$partId], $uom)[$partId] ?? 0.0;
@@ -513,9 +514,9 @@ class ReceiveMaterialService
             ->whereIn('part_id', $ids)
             ->where('qty', '>', 0);
 
-        $normalized = UomCatalog::normalize($uom);
-        if ($normalized !== null) {
-            $q->whereRaw('UPPER(COALESCE(qty_unit, \'\')) = ?', [$normalized]);
+        $equivalent = UomCatalog::equivalentCodes($uom);
+        if ($equivalent !== []) {
+            $q->whereIn(DB::raw("UPPER(COALESCE(qty_unit, ''))"), $equivalent);
         }
 
         $totals = $q->groupBy('part_id')
@@ -548,14 +549,14 @@ class ReceiveMaterialService
             return [];
         }
 
-        $normalized = UomCatalog::normalize($uom);
+        $equivalent = UomCatalog::equivalentCodes($uom);
 
-        return DB::transaction(function () use ($partId, $qtyNeed, $uom, $normalized, $workOrderId, $workOrderItemId, $actorId) {
+        return DB::transaction(function () use ($partId, $qtyNeed, $uom, $equivalent, $workOrderId, $workOrderItemId, $actorId) {
             $stocks = PartStock::query()
                 ->where('part_id', $partId)
                 ->where('qty', '>', 0)
-                ->when($normalized !== null, fn ($q) => $q
-                    ->whereRaw('UPPER(COALESCE(qty_unit, \'\')) = ?', [$normalized]))
+                ->when($equivalent !== [], fn ($q) => $q
+                    ->whereIn(DB::raw("UPPER(COALESCE(qty_unit, ''))"), $equivalent))
                 ->orderByRaw('received_at ASC NULLS LAST')
                 ->orderBy('id')
                 ->lockForUpdate()
@@ -635,15 +636,15 @@ class ReceiveMaterialService
             return null;
         }
 
-        $normalized = UomCatalog::normalize($uom);
+        $equivalent = UomCatalog::equivalentCodes($uom);
 
-        return DB::transaction(function () use ($tag, $partId, $qty, $workOrderId, $workOrderItemId, $actorId, $normalized) {
+        return DB::transaction(function () use ($tag, $partId, $qty, $workOrderId, $workOrderItemId, $actorId, $equivalent) {
             $stock = PartStock::query()
                 ->whereRaw('LOWER(COALESCE(tag, \'\')) = ?', [mb_strtolower($tag)])
                 ->where('qty', '>', 0)
                 ->when($partId !== null, fn ($q) => $q->where('part_id', $partId))
-                ->when($normalized !== null, fn ($q) => $q
-                    ->whereRaw('UPPER(COALESCE(qty_unit, \'\')) = ?', [$normalized]))
+                ->when($equivalent !== [], fn ($q) => $q
+                    ->whereIn(DB::raw("UPPER(COALESCE(qty_unit, ''))"), $equivalent))
                 ->orderByRaw('received_at ASC NULLS LAST')
                 ->orderBy('id')
                 ->lockForUpdate()
@@ -798,9 +799,9 @@ class ReceiveMaterialService
             ->where('part_id', $partId)
             ->where('status', WorkOrderMaterialBooking::STATUS_BOOKED);
 
-        $normalized = UomCatalog::normalize($uom);
-        if ($normalized !== null) {
-            $q->whereRaw('UPPER(COALESCE(uom, \'\')) = ?', [$normalized]);
+        $equivalent = UomCatalog::equivalentCodes($uom);
+        if ($equivalent !== []) {
+            $q->whereIn(DB::raw("UPPER(COALESCE(uom, ''))"), $equivalent);
         }
 
         return (float) $q->sum('qty');
@@ -896,8 +897,9 @@ class ReceiveMaterialService
                     ->where('parent_part_id', $partId)->whereNotNull('output_part_stock_id')->select('output_part_stock_id'));
             }
 
-            if (UomCatalog::normalize($uom) !== null) {
-                $stocksQ->whereRaw('UPPER(COALESCE(qty_unit, \'\')) = ?', [UomCatalog::normalize($uom)]);
+            $equivalent = UomCatalog::equivalentCodes($uom);
+            if ($equivalent !== []) {
+                $stocksQ->whereIn(DB::raw("UPPER(COALESCE(qty_unit, ''))"), $equivalent);
             }
 
             $stocks = $stocksQ->lockForUpdate()->get();

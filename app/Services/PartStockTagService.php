@@ -60,7 +60,7 @@ class PartStockTagService
         $partNumbers = Part::query()->whereIn('id', $partIds)->pluck('part_number', 'id');
 
         foreach ($stocks as $stock) {
-            if ($uom !== null && UomCatalog::normalize((string) $stock->qty_unit) !== $uom) {
+            if ($uom !== null && ! UomCatalog::areEquivalent((string) $stock->qty_unit, $uom)) {
                 continue;
             }
 
@@ -83,7 +83,7 @@ class PartStockTagService
                 'qty' => round($available, 4),
                 'stock_qty' => (float) $stock->qty,
                 'booked' => $booked,
-                'uom' => UomCatalog::normalize((string) $stock->qty_unit),
+                'uom' => UomCatalog::canonical((string) $stock->qty_unit),
                 'received_at' => $stock->received_at?->toIso8601String(),
                 'invoice' => $stock->receive?->invoice_no,
                 'invoice_date' => $this->invoiceDate($stock)?->toDateString(),

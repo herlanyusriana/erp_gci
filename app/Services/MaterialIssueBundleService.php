@@ -243,7 +243,8 @@ class MaterialIssueBundleService
             return ['qty' => 0.0, 'packings' => []];
         }
 
-        $uom = UomCatalog::normalize((string) $item->uom_rm);
+        $uom = UomCatalog::canonical((string) $item->uom_rm);
+        $equivalentUoms = UomCatalog::equivalentCodes($uom);
         $woId = (int) ($workOrder?->id ?? $item->work_order_id);
 
         $receipts = ProductionMaterialReceipt::query()
@@ -255,7 +256,7 @@ class MaterialIssueBundleService
             ->where('transfer_status', 'transferred')
             ->where('work_order_id', '!=', $woId)
             ->whereIn('part_id', $allowedPartIds)
-            ->when($uom !== null, fn ($q) => $q->where('uom', $uom))
+            ->when($equivalentUoms !== [], fn ($q) => $q->whereIn(DB::raw("UPPER(COALESCE(uom, ''))"), $equivalentUoms))
             ->whereColumn('qty', '>', 'qty_consumed')
             ->get();
 
@@ -267,7 +268,7 @@ class MaterialIssueBundleService
             ])
             ->where('qty', '>', 0)
             ->whereIn('part_id', $allowedPartIds)
-            ->when($uom !== null, fn ($q) => $q->where('uom', $uom))
+            ->when($equivalentUoms !== [], fn ($q) => $q->whereIn(DB::raw("UPPER(COALESCE(uom, ''))"), $equivalentUoms))
             ->whereNotIn('id', ProductionMaterialReceipt::query()->select('material_issue_item_id'))
             ->whereHas('materialIssue', fn ($q) => $q
                 ->where('status', 'posted')
@@ -426,7 +427,7 @@ class MaterialIssueBundleService
 
         $claimed = 0.0;
         foreach ($otherItems as $other) {
-            if ($uom !== null && UomCatalog::normalize((string) $other->uom_rm) !== $uom) {
+            if ($uom !== null && ! UomCatalog::areEquivalent((string) $other->uom_rm, $uom)) {
                 continue;
             }
             $claimed += max(0.0, (float) $other->qty_required - (float) $other->qty_consumed);
@@ -497,8 +498,8 @@ class MaterialIssueBundleService
      */
     private function build(WorkOrderItem $item, WorkOrder $workOrder, PartStock $stock): array
     {
-        $uom = UomCatalog::normalize((string) $stock->qty_unit)
-            ?? UomCatalog::normalize((string) $item->uom_rm);
+        $uom = UomCatalog::canonical((string) $stock->qty_unit)
+            ?? UomCatalog::canonical((string) $item->uom_rm);
         $totalQty = (float) $stock->qty;
         $bundleCount = $this->bundleCount($stock);
         $net = $this->netRequirement($item, $workOrder);

@@ -24,6 +24,13 @@ final class UomCatalog
     /** Satuan default bila master/config tidak tersedia. */
     public const PIECE = 'PCS';
 
+    /**
+     * Alias satuan hitungan buah/biji yang ekuivalen 1:1 dengan PCS.
+     *
+     * @var list<string>
+     */
+    public const PIECE_ALIASES = ['PCS', 'PC', 'PIECE', 'PIECES', 'EA', 'EACH'];
+
     /** Satuan kemasan default untuk receive. */
     public const PALLET = 'PALLET';
 
@@ -107,6 +114,47 @@ final class UomCatalog
         $trimmed = strtoupper(trim($code));
 
         return $trimmed === '' ? null : $trimmed;
+    }
+
+    /**
+     * Bentuk kanonik satuan untuk pencocokan stok & BOM (EA/EACH/PC → PCS).
+     */
+    public static function canonical(?string $code): ?string
+    {
+        $normalized = self::normalize($code);
+        if ($normalized === null) {
+            return null;
+        }
+
+        return in_array($normalized, self::PIECE_ALIASES, true) ? self::PIECE : $normalized;
+    }
+
+    /**
+     * Semua kode satuan yang dianggap ekuivalen 1:1 dengan kode ini.
+     *
+     * @return list<string>
+     */
+    public static function equivalentCodes(?string $code): array
+    {
+        $normalized = self::normalize($code);
+        if ($normalized === null) {
+            return [];
+        }
+
+        return in_array($normalized, self::PIECE_ALIASES, true)
+            ? self::PIECE_ALIASES
+            : [$normalized];
+    }
+
+    /**
+     * Apakah dua kode satuan bermakna sama (termasuk PCS ↔ EA)?
+     */
+    public static function areEquivalent(?string $a, ?string $b): bool
+    {
+        $canonicalA = self::canonical($a);
+        $canonicalB = self::canonical($b);
+
+        return $canonicalA !== null && $canonicalA === $canonicalB;
     }
 
     /**

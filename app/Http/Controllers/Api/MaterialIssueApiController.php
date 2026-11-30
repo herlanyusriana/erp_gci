@@ -237,7 +237,7 @@ class MaterialIssueApiController extends Controller
                         'model' => $part?->model,
                         'qty' => (float) $stock->qty,
                         'available_qty' => max(0.0, (float) $stock->qty - $stockBooked),
-                        'uom' => UomCatalog::normalize((string) $stock->qty_unit),
+                        'uom' => UomCatalog::canonical((string) $stock->qty_unit),
                         'tag' => $stock->tag,
                     ];
                 })->all(),
@@ -261,7 +261,7 @@ class MaterialIssueApiController extends Controller
                 'qty' => (float) $stock->qty,
                 'booked' => $stockBooked,
                 'available_qty' => max(0.0, (float) $stock->qty - $stockBooked),
-                'uom' => UomCatalog::normalize((string) $stock->qty_unit),
+                'uom' => UomCatalog::canonical((string) $stock->qty_unit),
                 'price' => $stock->price !== null ? (float) $stock->price : null,
                 'invoice' => $receive?->invoice_no,
                 'supplier' => $receive?->arrivalItem?->arrival?->supplier?->supplier_name,

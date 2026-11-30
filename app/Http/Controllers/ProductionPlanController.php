@@ -543,8 +543,11 @@ class ProductionPlanController extends Controller
             ->values();
 
         $fgParts = Part::query()
-            ->whereHas('partType', fn ($q) => $q->whereRaw('LOWER(code) = ?', ['fg']))
             ->where('is_active', true)
+            ->where(function ($q): void {
+                $q->whereHas('partType', fn ($t) => $t->whereRaw('LOWER(code) = ?', ['fg']))
+                    ->orWhereHas('bom', fn ($b) => $b->where('is_active', true));
+            })
             ->orderBy('part_number')
             ->get(['id', 'part_number', 'part_name', 'model', 'part_type_id']);
 
@@ -593,13 +596,16 @@ class ProductionPlanController extends Controller
             'qty' => ['required', 'numeric', 'min:0.0001'],
         ]);
 
-        $isFg = Part::query()
+        $canProduce = Part::query()
             ->whereKey($data['fg_part_id'])
-            ->whereHas('partType', fn ($q) => $q->whereRaw('LOWER(code) = ?', ['fg']))
+            ->where(function ($q): void {
+                $q->whereHas('partType', fn ($t) => $t->whereRaw('LOWER(code) = ?', ['fg']))
+                    ->orWhereHas('bom', fn ($b) => $b->where('is_active', true));
+            })
             ->exists();
 
-        if (! $isFg) {
-            throw ValidationException::withMessages(['fg_part_id' => __('Part yang dipilih bukan FG.')]);
+        if (! $canProduce) {
+            throw ValidationException::withMessages(['fg_part_id' => __('Work Order hanya untuk part FG atau WIP yang memiliki BOM aktif.')]);
         }
 
         if ($this->woService->activeBomFor((int) $data['fg_part_id']) === null) {

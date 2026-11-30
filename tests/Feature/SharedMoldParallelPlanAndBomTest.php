@@ -21,6 +21,7 @@ use App\Services\ProductionReceiptService;
 use App\Services\ProductionResultService;
 use App\Services\WoService;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Inertia\Testing\AssertableInertia as Assert;
 use Tests\TestCase;
 
 class SharedMoldParallelPlanAndBomTest extends TestCase
@@ -255,5 +256,43 @@ class SharedMoldParallelPlanAndBomTest extends TestCase
         $this->assertNotSame($schedule['long_part']['end_time'], $schedule['short_part']['end_time']);
         // Seq 2 mulai setelah part yang paling lama selesai (long_part), bukan short_part.
         $this->assertSame($schedule['long_part']['end_time'], $schedule['seq2']['start_time']);
+    }
+
+    public function test_production_plan_allows_creating_work_order_for_shared_blank_wip_part(): void
+    {
+        $blankPart = Part::where('part_number', 'AHF73710101A')->firstOrFail();
+        $planDate = now()->toDateString();
+
+        $this->get(route('production-plans.index', ['date' => $planDate]))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Production/Plan/Index')
+                ->where('fgParts', function ($parts) use ($blankPart): bool {
+                    return collect($parts)->contains(fn (array $p): bool => (int) ($p['id'] ?? 0) === $blankPart->id
+                        && ($p['part_number'] ?? null) === 'AHF73710101A'
+                        && ($p['model'] ?? null) === 'VT 6,7 (L+R)');
+                }));
+
+        $this->post(route('production-plans.store'), [
+            'plan_date' => $planDate,
+            'fg_part_id' => $blankPart->id,
+            'qty' => 3000,
+        ])->assertRedirect(route('production-plans.index', ['date' => $planDate]))
+            ->assertSessionHasNoErrors();
+
+        $workOrder = WorkOrder::query()
+            ->where('part_id', $blankPart->id)
+            ->latest('id')
+            ->firstOrFail();
+
+        $this->assertEqualsWithDelta(3000.0, (float) $workOrder->qty, 0.001);
+
+        /** @var WoService $woService */
+        $woService = app(WoService::class);
+        $woService->populatePlanItems($workOrder, $planDate, $this->admin->id);
+
+        $planItems = $workOrder->planItems()->with('machine')->get();
+        $tplRows = $planItems->filter(fn ($row) => str_starts_with(strtoupper((string) ($row->machine?->machine_name ?? '')), 'TPL'));
+        $this->assertCount(1, $tplRows);
     }
 }

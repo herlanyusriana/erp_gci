@@ -521,15 +521,75 @@ function hasMasterQdc(row: ModalRowDraft): boolean {
     return row.qdc_minutes != null && Number(row.qdc_minutes) > 0;
 }
 
-/** Auto-default QDC checkbox saat Seq diubah (Seq 1 = roll over / unchecked, Seq >= 2 = checked) selama user belum klik manual. */
+function pairedBaseModel(row: ModalRowDraft): { base: string; side: 'LEFT' | 'RIGHT' } | null {
+    const model = String(row.fg_part?.model ?? '').trim();
+    const match = /^(.*?)\s*\((LEFT|RIGHT)\)$/i.exec(model);
+    if (!match) return null;
+    const base = match[1].trim().toUpperCase();
+    const partName = String(row.fg_part?.part_name ?? '').trim().toUpperCase();
+    return { base: `${partName}|${base}`, side: match[2].toUpperCase() as 'LEFT' | 'RIGHT' };
+}
+
+function findPairedTplPartners(row: ModalRowDraft, key: DayKey): ModalRowDraft[] {
+    const machine = activeMachine.value;
+    if (!machine || !machine.machine_name.toUpperCase().startsWith('TPL')) return [];
+    if (row[`${key}_machine_id`] !== machine.id) return [];
+
+    const info = pairedBaseModel(row);
+    if (!info) return [];
+
+    const opposite = info.side === 'LEFT' ? 'RIGHT' : 'LEFT';
+    return machinePlanForm.rows.filter((candidate) => {
+        if (candidate.work_order_id === row.work_order_id && candidate.origin_machine_id === row.origin_machine_id) return false;
+        if (candidate[`${key}_machine_id`] !== machine.id) return false;
+        if (isDayLockedForDraft(candidate, key)) return false;
+        const cInfo = pairedBaseModel(candidate);
+        return cInfo !== null && cInfo.base === info.base && cInfo.side === opposite;
+    });
+}
+
 function handleSeqInput(row: ModalRowDraft, key: DayKey) {
-    if (row[`${key}_qdc_touched`] || !hasMasterQdc(row)) return;
-    const seq = Number(row[`${key}_seq`]) || 1;
-    row[`${key}_qdc`] = seq >= 2;
+    if (!row[`${key}_qdc_touched`] && hasMasterQdc(row)) {
+        const seq = Number(row[`${key}_seq`]) || 1;
+        row[`${key}_qdc`] = seq >= 2;
+    }
+
+    for (const partner of findPairedTplPartners(row, key)) {
+        partner[`${key}_seq`] = row[`${key}_seq`];
+        if (!partner[`${key}_qdc_touched`] && hasMasterQdc(partner)) {
+            const seq = Number(partner[`${key}_seq`]) || 1;
+            partner[`${key}_qdc`] = seq >= 2;
+        }
+    }
+}
+
+function handleQtyInput(row: ModalRowDraft, key: DayKey) {
+    const rawQty = row[`${key}_qty`];
+    const numericQty = numOrZero(rawQty);
+
+    for (const partner of findPairedTplPartners(row, key)) {
+        if (effectiveSeq(partner, key) !== effectiveSeq(row, key)) continue;
+        if (numericQty <= 0) {
+            partner[`${key}_qty`] = rawQty === '' ? '' : '0';
+            continue;
+        }
+        const partnerOtherDays = (['d', 'd1', 'd2'] as const)
+            .filter((k) => k !== key)
+            .reduce((sum, k) => sum + numOrZero(partner[`${k}_qty`]), 0);
+        const partnerCeiling = partner.has_upstream ? partner.day_caps.d2 : partner.remaining_qty;
+        const maxForDay = Math.max(0, Math.round((partnerCeiling - partnerOtherDays) * 10000) / 10000);
+        const synced = Math.min(numericQty, maxForDay);
+        partner[`${key}_qty`] = synced > 0 ? String(synced) : '';
+    }
 }
 
 function handleQdcToggle(row: ModalRowDraft, key: DayKey) {
     row[`${key}_qdc_touched`] = true;
+    for (const partner of findPairedTplPartners(row, key)) {
+        if (effectiveSeq(partner, key) !== effectiveSeq(row, key) || !hasMasterQdc(partner)) continue;
+        partner[`${key}_qdc`] = row[`${key}_qdc`];
+        partner[`${key}_qdc_touched`] = true;
+    }
 }
 
 function plannedSumForDraft(row: ModalRowDraft): number {
@@ -1607,6 +1667,7 @@ function submitInlineCreateWo() {
                                                 :class="isDayOverCap(row, key)
                                                     ? 'border-danger bg-danger/10'
                                                     : (row[`${key}_qty`] !== '' ? 'border-primary/50 bg-primary-light/30' : 'border-borderline bg-background')"
+                                                @input="handleQtyInput(row, key)"
                                             />
                                             <label
                                                 v-if="hasMasterQdc(row)"

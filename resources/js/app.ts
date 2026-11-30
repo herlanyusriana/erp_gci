@@ -6,6 +6,7 @@ import { resolvePageComponent } from 'laravel-vite-plugin/inertia-helpers';
 import { createApp, DefineComponent, h } from 'vue';
 import { ZiggyVue } from '../../vendor/tightenco/ziggy';
 import { i18n, setLocale, synchronizeLocale } from './i18n';
+import { installNavigationMemory } from './utils/navigationMemory';
 import { configureEcho } from '@laravel/echo-vue';
 
 configureEcho({
@@ -24,6 +25,7 @@ createInertiaApp({
     setup({ el, App, props, plugin }) {
         setLocale(props.initialPage.props.locale);
         synchronizeLocale();
+        installNavigationMemory();
         createApp({ render: () => h(App, props) })
             .use(plugin)
             .use(i18n)

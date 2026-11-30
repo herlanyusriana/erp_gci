@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n';
-import { Head, Link, router, useForm } from '@inertiajs/vue3';
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import { Head, Link, router, useForm, useRemember } from '@inertiajs/vue3';
+import { computed, isRef, nextTick, onMounted, onUnmounted, ref, unref, watch } from 'vue';
 import AppLayout from '@/Layouts/AppLayout.vue';
 import BackButton from '@/Components/BackButton.vue';
 import Modal from '@/Components/Modal.vue';
@@ -102,11 +102,38 @@ const props = defineProps<{
     canCreateWo: boolean;
 }>();
 
+const rememberedBoardFilters = useRemember<{
+    search: string;
+    machineFilter: string;
+    boardView: 'all' | 'planned' | 'avail';
+}>(
+    {
+        search: '',
+        machineFilter: '',
+        boardView: 'all',
+    },
+    'Production/Plan/BoardFilters',
+);
+
+const initialBoardFilters = unref(rememberedBoardFilters);
 const date = ref(props.date);
-const search = ref('');
-const machineFilter = ref('');
-const boardView = ref<'all' | 'planned' | 'avail'>('all');
+const search = ref(initialBoardFilters.search);
+const machineFilter = ref(initialBoardFilters.machineFilter);
+const boardView = ref<'all' | 'planned' | 'avail'>(initialBoardFilters.boardView);
 const availPanelOpen = ref(true);
+
+watch([search, machineFilter, boardView], ([nextSearch, nextMachine, nextView]) => {
+    const nextState = {
+        search: nextSearch,
+        machineFilter: nextMachine,
+        boardView: nextView,
+    };
+    if (isRef(rememberedBoardFilters)) {
+        rememberedBoardFilters.value = nextState;
+    } else {
+        Object.assign(rememberedBoardFilters, nextState);
+    }
+});
 
 watch(() => props.date, (next) => {
     date.value = next;

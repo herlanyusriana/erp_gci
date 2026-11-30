@@ -41,7 +41,11 @@ const fmt = (n: number | null | undefined) =>
 <template>
     <AppLayout>
         <Head :title="`${detail.part.number ?? ''} · ${detail.machine.name}`" />
-        <BackButton :href="route('production-receipts.index', { machine_id: detail.machine.id, from, to })" class="mb-4" />
+        <BackButton
+            :href="route('production-receipts.index')"
+            :fallback-href="route('production-receipts.index', { machine_id: detail.machine.id, from, to })"
+            class="mb-4"
+        />
 
         <div class="mb-5">
             <h1 class="text-2xl font-bold tracking-tight text-ink-primary">{{ detail.part.number ?? '—' }}</h1>

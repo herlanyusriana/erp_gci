@@ -295,16 +295,18 @@ function packingSequence(bundle: BundleGroup, rowIndex: number): number {
  */
 const distribution = computed(() => {
     const rows = bundles.value.reduce((sum, b) => sum + b.packings.length, 0);
-    const acceptedNet = Math.max(0, Number(props.maxReceivable) || 0);
+    const accepted = Math.max(0, Number(props.maxReceivable) || 0);
     const remainingNet = Math.max(0, Number(props.remainingNetWeight) || 0);
-    // Limit PO dihitung dalam berat, jadi qty barang ikut diskalakan dengan
-    // rasio berat yang boleh diterima — berapa pun tipe packingnya.
-    const scale = props.weightBasis && remainingNet > 0 ? Math.min(1, acceptedNet / remainingNet) : 1;
+    const remainingGoods = Math.max(0, Number(props.remainingGoodsQty) || 0);
+    // Limit PO dihitung sesuai basis item (KGM/COIL = berat; ROLL/PCS/SHEET/BAG = qty barang).
+    const scale = props.weightBasis
+        ? (remainingNet > 0 ? Math.min(1, accepted / remainingNet) : 1)
+        : (remainingGoods > 0 ? Math.min(1, accepted / remainingGoods) : 1);
 
     return {
         rows,
-        qtyTotal: round4(Math.max(0, Number(props.remainingGoodsQty) || 0) * scale),
-        netTotal: props.weightBasis ? acceptedNet : 0,
+        qtyTotal: round4(remainingGoods * scale),
+        netTotal: remainingNet > 0 ? round4(remainingNet * scale) : 0,
     };
 });
 

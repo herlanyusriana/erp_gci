@@ -108,12 +108,26 @@ class ReceiveMaterialService
     }
 
     /**
-     * Apakah item ini pakai basis berat (KGM)? Ya bila weight_nett (rencana) > 0.
-     * Local PO (tanpa berat) tetap pakai basis qty_goods.
+     * Apakah item ini pakai basis berat (KGM)?
+     *
+     * Hanya berlaku bila item memiliki `weight_nett > 0` DAN satuannya memang
+     * berbasis berat (KGM/KG) atau kemasan COIL (`unit_goods`/`unit_bundle` = COIL).
+     * Material non-berat (ROLL/PCS/SHEET/BAG/...) tetap memakai `qty_goods`
+     * sesuai UOM aslinya meskipun `weight_nett` wajib diisi di Local PO / Arrival.
      */
     public function usesWeightBasis(IncomingArrivalItem $item): bool
     {
-        return (float) $item->weight_nett > 0;
+        if ((float) $item->weight_nett <= 0) {
+            return false;
+        }
+
+        $goodsUnit = UomCatalog::normalize($item->unit_goods);
+        if ($goodsUnit === null || UomCatalog::isWeight($goodsUnit)) {
+            return true;
+        }
+
+        return $goodsUnit === 'COIL'
+            || UomCatalog::normalize($item->unit_bundle) === 'COIL';
     }
 
     /**

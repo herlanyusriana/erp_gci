@@ -147,35 +147,63 @@ class LocalPoTest extends TestCase
         $this->assertDatabaseMissing('incoming_arrivals', ['po_no' => 'LPO-GUARD-001']);
     }
 
-    public function test_local_receive_is_weight_based_and_posts_stock_in_material_unit(): void
+    public function test_local_receive_uses_original_uom_for_non_coil_and_weight_basis_for_coil(): void
     {
         $this->post(route('local-pos.store'), $this->payload())->assertRedirect();
 
-        $item = IncomingArrivalItem::query()
+        $bagItem = IncomingArrivalItem::query()
             ->whereHas('arrival', fn ($q) => $q->where('po_no', 'LPO-TEST-001'))
             ->firstOrFail();
 
-        // Basis berat: net_weight wajib.
-        $this->post(route('receive.store', $item), [
+        // Non-coil (BAG): receive mengikuti UOM asli (100 BAG), tidak memaksa input net_weight manual.
+        $this->post(route('receive.store', $bagItem), [
             'receive_date' => now()->toDateString(),
             'truck_no' => 'B 9001 GCI',
-            'tags' => [['tag' => 'T-LOCAL-001', 'qty' => 100, 'qty_unit' => 'BAG']],
+            'tags' => [['tag' => 'T-LOCAL-BAG', 'qty' => 100, 'qty_unit' => 'BAG']],
+        ])->assertSessionHasNoErrors()->assertRedirect();
+
+        $bagStock = PartStock::where('tag', 'T-LOCAL-BAG')->firstOrFail();
+        $this->assertSame('BAG', $bagStock->qty_unit);
+        $this->assertEqualsWithDelta(100.0, (float) $bagStock->qty, 0.001);
+
+        // COIL / berat: tetap memakai basis berat dan wajib net_weight.
+        $coilPayload = $this->payload([
+            'po_no' => 'LPO-COIL-001',
+            'invoice_no' => 'INV-LOCAL-COIL',
+            'items' => [[
+                'part_id' => Part::where('part_number', 'CBKG07256C')->value('id'),
+                'size' => 'L',
+                'qty_goods' => 2,
+                'unit_goods' => 'COIL',
+                'qty_bundle' => 2,
+                'unit_bundle' => 'COIL',
+                'weight_nett' => 2500,
+                'weight_gross' => 2600,
+                'price' => 1000,
+            ]],
+        ]);
+        $this->post(route('local-pos.store'), $coilPayload)->assertRedirect();
+
+        $coilItem = IncomingArrivalItem::query()
+            ->whereHas('arrival', fn ($q) => $q->where('po_no', 'LPO-COIL-001'))
+            ->firstOrFail();
+
+        $this->post(route('receive.store', $coilItem), [
+            'receive_date' => now()->toDateString(),
+            'truck_no' => 'B 9001 GCI',
+            'tags' => [['tag' => 'T-LOCAL-COIL', 'qty' => 2, 'qty_unit' => 'COIL']],
         ])->assertSessionHasErrors('tags.0.net_weight');
 
-        $this->post(route('receive.store', $item), [
+        $this->post(route('receive.store', $coilItem), [
             'receive_date' => now()->toDateString(),
             'truck_no' => 'B 9001 GCI',
             'tags' => [[
-                'tag' => 'T-LOCAL-001',
-                'qty' => 100,
-                'qty_unit' => 'BAG',
+                'tag' => 'T-LOCAL-COIL',
+                'qty' => 2,
+                'qty_unit' => 'COIL',
                 'net_weight' => 2500,
             ]],
-        ])->assertRedirect();
-
-        $stock = PartStock::where('tag', 'T-LOCAL-001')->firstOrFail();
-        $this->assertSame('BAG', $stock->qty_unit);
-        $this->assertEqualsWithDelta(100.0, (float) $stock->qty, 0.001);
+        ])->assertSessionHasNoErrors()->assertRedirect();
 
         $arrival = IncomingArrival::where('po_no', 'LPO-TEST-001')->firstOrFail();
         $this->assertNotNull($arrival->arrival_no);

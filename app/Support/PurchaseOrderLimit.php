@@ -82,14 +82,21 @@ final class PurchaseOrderLimit
         ?string $unitGoods,
         ?float $weightNett,
         ?string $unitWeight,
+        ?string $unitBundle = null,
     ): ?array {
-        if ((float) $weightNett > 0) {
+        $goodsUnit = UomCatalog::normalize($unitGoods);
+        $useWeight = (float) $weightNett > 0 && (
+            $goodsUnit === null
+            || UomCatalog::isWeight($goodsUnit)
+            || $goodsUnit === 'COIL'
+            || UomCatalog::normalize($unitBundle) === 'COIL'
+        );
+
+        if ($useWeight) {
             return [(float) $weightNett, UomCatalog::normalize($unitWeight) ?? UomCatalog::WEIGHT];
         }
 
-        $unit = UomCatalog::normalize($unitGoods);
-
-        return $unit === null ? null : [(float) $qtyGoods, $unit];
+        return $goodsUnit === null ? null : [(float) $qtyGoods, $goodsUnit];
     }
 
     /**
@@ -104,6 +111,7 @@ final class PurchaseOrderLimit
             $receive->qty_unit,
             $receive->net_weight,
             $receive->arrivalItem?->unit_weight,
+            $receive->arrivalItem?->unit_bundle ?? $receive->bundle_unit,
         );
     }
 
@@ -160,7 +168,7 @@ final class PurchaseOrderLimit
             return null;
         }
 
-        $basis = self::arrivalBasis($item->qty_goods, $item->unit_goods, $item->weight_nett, $item->unit_weight);
+        $basis = self::arrivalBasis($item->qty_goods, $item->unit_goods, $item->weight_nett, $item->unit_weight, $item->unit_bundle);
         if ($basis === null) {
             return null;
         }
@@ -224,7 +232,7 @@ final class PurchaseOrderLimit
         ?int $excludeReceiveId = null,
     ): float {
         $receives = IncomingReceive::query()
-            ->with('arrivalItem:id,arrival_id,part_id,unit_weight')
+            ->with('arrivalItem:id,arrival_id,part_id,unit_weight,unit_bundle')
             ->whereHas('arrivalItem', fn ($query) => $query
                 ->where('part_id', $partId)
                 ->whereHas('arrival', fn ($arrival) => $arrival->where('purchase_order_id', $purchaseOrderId)))

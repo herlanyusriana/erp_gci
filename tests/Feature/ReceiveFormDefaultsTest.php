@@ -8,6 +8,7 @@ use App\Models\IncomingReceive;
 use App\Models\Part;
 use App\Models\Supplier;
 use App\Models\User;
+use App\Services\ReceiveMaterialService;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Tests\TestCase;
 
@@ -598,5 +599,89 @@ class ReceiveFormDefaultsTest extends TestCase
         $this->assertStringContainsString('function distributeBundleQty', $source);
         $this->assertStringContainsString('splitEvenly(round4(total), bundle.packings.length)', $source);
         $this->assertStringNotContainsString('minimumPackingCount', $source, 'Menurunkan Packing Qty tidak boleh terkunci saat auto-distribute.');
+    }
+
+    public function test_non_coil_item_with_net_weight_uses_original_uom_qty_for_receive_show_form_and_store(): void
+    {
+        $part = Part::where('part_number', 'AAN30056405')->firstOrFail();
+        $arrival = IncomingArrival::create([
+            'arrival_no' => 'ARV-NONCOIL-'.uniqid(),
+            'supplier_id' => Supplier::query()->value('id'),
+            'is_local' => true,
+            'status' => 'pending',
+            'iqc_status' => 'passed',
+        ]);
+        $rollItem = IncomingArrivalItem::create([
+            'arrival_id' => $arrival->id,
+            'part_id' => $part->id,
+            'qty_goods' => 20,
+            'unit_goods' => 'ROLL',
+            'qty_bundle' => 2,
+            'unit_bundle' => 'BOX',
+            'weight_nett' => 3.3,
+            'unit_weight' => 'KGM',
+        ]);
+        $pcsItem = IncomingArrivalItem::create([
+            'arrival_id' => $arrival->id,
+            'part_id' => $part->id,
+            'qty_goods' => 500,
+            'unit_goods' => 'PCS',
+            'qty_bundle' => 1,
+            'unit_bundle' => 'BOX',
+            'weight_nett' => 3,
+            'unit_weight' => 'KGM',
+        ]);
+
+        $this->get(route('receive.show', $arrival))
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page
+                ->component('Incoming/Receive/Show')
+                ->where('pending', function ($rows) use ($rollItem, $pcsItem): bool {
+                    $roll = collect($rows)->firstWhere('item.id', $rollItem->id);
+                    $pcs = collect($rows)->firstWhere('item.id', $pcsItem->id);
+
+                    return $roll !== null && $pcs !== null
+                        && (float) $roll['planned'] === 20.0
+                        && (float) $roll['remaining'] === 20.0
+                        && (float) $pcs['planned'] === 500.0
+                        && (float) $pcs['remaining'] === 500.0;
+                }));
+
+        $this->get(route('receive.create', $rollItem))
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page
+                ->component('Incoming/Receive/Form')
+                ->where('weightBasis', false)
+                ->where('totalPlanned', 20)
+                ->where('remainingQty', 20)
+                ->where('maxReceivable', 20)
+                ->where('remainingGoodsQty', 20)
+                ->where('remainingNetWeight', 3.3));
+
+        $tag = 'TAG-ROLL-'.strtoupper(uniqid());
+        $this->post(route('receive.store', $rollItem), [
+            'receive_date' => now()->toDateString(),
+            'truck_no' => 'B 9001 GCI',
+            'location_code' => 'BULK-AREA',
+            'tags' => [[
+                'tag' => $tag,
+                'qty' => 20,
+                'qty_unit' => 'ROLL',
+                'bundle_count' => 2,
+                'bundle_unit' => 'BOX',
+                'packing_count' => 1,
+                'packing_type' => 'ROLL',
+                'packing_qty' => 20,
+                'net_weight' => 3.3,
+            ]],
+        ])->assertSessionHasNoErrors()->assertRedirect(route('receive.show', $arrival));
+
+        $this->assertEqualsWithDelta(0.0, app(ReceiveMaterialService::class)->remainingQty($rollItem->fresh('receives')), 0.001);
+        $this->assertDatabaseHas('part_stocks', [
+            'part_id' => $part->id,
+            'tag' => $tag,
+            'qty' => 20,
+            'qty_unit' => 'ROLL',
+        ]);
     }
 }

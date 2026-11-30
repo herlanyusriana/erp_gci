@@ -121,7 +121,8 @@ const date = ref(props.date);
 const search = ref(initialBoardFilters.search);
 const machineFilter = ref(initialBoardFilters.machineFilter);
 const boardView = ref<'all' | 'planned' | 'avail'>(initialBoardFilters.boardView);
-const availPanelOpen = ref(true);
+const availPanelOpen = ref(false);
+const availSearch = ref('');
 
 watch([search, machineFilter, boardView], ([nextSearch, nextMachine, nextView]) => {
     const nextState = {
@@ -222,6 +223,25 @@ const summary = computed(() => {
         plannedWo: plannedWoIds.size,
         availWo: props.availWorkOrders.length,
     };
+});
+
+const filteredAvailWorkOrders = computed(() => {
+    const q = availSearch.value.trim().toLowerCase();
+    if (q === '') return props.availWorkOrders;
+    return props.availWorkOrders.filter((wo) => {
+        const machineText = wo.machines.map((m) => m.machine_name).join(' ');
+        return [
+            wo.wo_no,
+            wo.part?.part_number,
+            wo.part?.part_name,
+            wo.part?.model,
+            machineText,
+        ]
+            .filter(Boolean)
+            .join(' ')
+            .toLowerCase()
+            .includes(q);
+    });
 });
 
 function processNames(rows: ProductionPlanMachineRow[]): string {
@@ -1157,75 +1177,121 @@ function submitInlineCreateWo() {
             </div>
         </div>
 
-        <!-- Panel Avail WO di atas papan -->
-        <div v-if="availWorkOrders.length" class="mb-4 rounded-xl bg-warning/5 p-4">
-            <div class="flex flex-wrap items-center justify-between gap-2">
-                <div class="min-w-0">
-                    <h2 class="min-w-0 break-words text-sm font-semibold text-warning-ink">
+        <!-- Panel Avail WO ringkas di atas papan -->
+        <div v-if="availWorkOrders.length" class="mb-4 overflow-hidden rounded-xl border border-borderline border-l-4 border-l-warning bg-surface">
+            <div class="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5">
+                <div class="flex min-w-0 flex-wrap items-center gap-2">
+                    <span aria-hidden="true" class="h-2 w-2 shrink-0 rounded-full bg-warning" />
+                    <h2 class="min-w-0 break-words text-sm font-semibold text-ink-primary">
                         {{ t('production.availWoTitle', { count: availWorkOrders.length }) }}
                     </h2>
-                    <p v-if="availPanelOpen" class="mt-0.5 text-xs text-ink-secondary">{{ t('production.availWoHint') }}</p>
+                    <span class="hidden text-xs text-ink-secondary sm:inline">{{ t('production.availWoHint') }}</span>
                 </div>
-                <button
-                    type="button"
-                    :aria-expanded="availPanelOpen"
-                    class="inline-flex items-center gap-1 whitespace-nowrap rounded-md border border-warning/30 bg-surface px-2.5 py-1 text-xs font-semibold text-warning-ink transition hover:border-warning active:scale-[0.98] motion-reduce:active:scale-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-                    @click="availPanelOpen = !availPanelOpen"
-                >
-                    <span>{{ availPanelOpen ? t('production.hidePanel') : t('production.showPanel') }}</span>
-                    <svg
-                        aria-hidden="true"
-                        class="h-3.5 w-3.5 transition-transform duration-150 motion-reduce:transition-none"
-                        :class="availPanelOpen ? 'rotate-180' : ''"
-                        fill="none"
-                        viewBox="0 0 24 24"
-                        stroke="currentColor"
-                        stroke-width="2"
+                <div class="flex items-center gap-2">
+                    <div v-if="availPanelOpen" class="relative w-56 sm:w-64">
+                        <input
+                            v-model="availSearch"
+                            type="search"
+                            :aria-label="t('production.availWoSearchPlaceholder')"
+                            :placeholder="t('production.availWoSearchPlaceholder')"
+                            class="w-full rounded-lg border-borderline bg-background px-2.5 py-1 text-xs text-ink-primary placeholder-ink-secondary focus:border-primary focus:ring-primary"
+                        />
+                    </div>
+                    <span
+                        v-if="availPanelOpen && availSearch.trim() !== ''"
+                        class="hidden text-[11px] tabular-nums text-ink-secondary md:inline"
                     >
-                        <path stroke-linecap="round" stroke-linejoin="round" d="M19.5 8.25l-7.5 7.5-7.5-7.5" />
-                    </svg>
-                </button>
-            </div>
-            <div v-if="availPanelOpen" class="mt-3 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-                <div
-                    v-for="wo in availWorkOrders"
-                    :key="wo.id"
-                    class="rounded-lg border border-borderline bg-surface p-3 text-xs"
-                >
-                    <div class="flex items-start justify-between gap-2">
-                        <div class="min-w-0">
-                            <div class="truncate text-sm font-semibold text-ink-primary">
-                                {{ fgPrimaryName(wo.part) }}
-                            </div>
-                            <div class="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-ink-secondary">
-                                <span v-if="fgSecondaryNumber(wo.part)" class="font-medium text-ink-secondary">{{ fgSecondaryNumber(wo.part) }}</span>
-                                <span v-if="wo.part?.model" class="rounded bg-background px-1.5 py-0.5 text-ink-secondary">{{ wo.part.model }}</span>
-                                <Link
-                                    :href="route('work-orders.show', wo.id)"
-                                    class="font-semibold text-primary hover:underline"
-                                >
-                                    {{ wo.wo_no }}
-                                </Link>
-                            </div>
-                        </div>
-                        <StatusBadge :tone="statusTone(wo.status)">{{ t(`production.statuses.${wo.status}`) }}</StatusBadge>
-                    </div>
-                    <div class="mt-2.5 flex flex-wrap gap-1.5">
-                        <button
-                            v-for="m in wo.machines"
-                            :key="m.machine_id"
-                            type="button"
-                            class="inline-flex items-center gap-1 whitespace-nowrap rounded-md border px-2 py-0.5 text-[11px] font-medium transition active:scale-[0.98] motion-reduce:active:scale-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1 focus-visible:ring-offset-surface"
-                            :class="m.avail_qty > 0
-                                ? 'border-warning/50 bg-warning/10 text-warning-ink hover:border-primary hover:bg-primary-light/50 hover:text-primary'
-                                : 'border-success/40 bg-success/10 text-success-ink'"
-                            @click="openMachineModal(m.machine_id)"
+                        {{ t('production.availWoShowing', { shown: filteredAvailWorkOrders.length, total: availWorkOrders.length }) }}
+                    </span>
+                    <button
+                        type="button"
+                        :aria-expanded="availPanelOpen"
+                        class="inline-flex items-center gap-1 whitespace-nowrap rounded-md border border-borderline bg-background px-2.5 py-1 text-xs font-semibold text-ink-primary transition hover:border-primary hover:text-primary active:scale-[0.98] motion-reduce:active:scale-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                        @click="availPanelOpen = !availPanelOpen"
+                    >
+                        <span>{{ availPanelOpen ? t('production.hidePanel') : t('production.showPanel') }}</span>
+                        <svg
+                            aria-hidden="true"
+                            class="h-3.5 w-3.5 transition-transform duration-150 motion-reduce:transition-none"
+                            :class="availPanelOpen ? 'rotate-180' : ''"
+                            fill="none"
+                            viewBox="0 0 24 24"
+                            stroke="currentColor"
+                            stroke-width="2"
                         >
-                            <span>{{ m.machine_name }}:</span>
-                            <span class="tabular-nums font-semibold">{{ fmt(m.avail_qty) }}</span>
-                        </button>
-                    </div>
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M19.5 8.25l-7.5 7.5-7.5-7.5" />
+                        </svg>
+                    </button>
                 </div>
+            </div>
+            <div v-if="availPanelOpen" class="max-h-72 overflow-auto border-t border-borderline">
+                <table class="w-full min-w-[820px] border-separate border-spacing-0 text-xs">
+                    <thead class="sticky top-0 z-10 bg-background">
+                        <tr class="text-left text-[11px] font-semibold uppercase tracking-wide text-ink-secondary [&>th]:border-b [&>th]:border-borderline">
+                            <th scope="col" class="w-44 px-3 py-2">{{ t('production.woNo') }}</th>
+                            <th scope="col" class="px-3 py-2">{{ t('production.fgPart') }}</th>
+                            <th scope="col" class="w-36 px-3 py-2">{{ t('master.model') }}</th>
+                            <th scope="col" class="px-3 py-2">{{ t('production.availWoMachinesCol') }}</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-borderline bg-surface">
+                        <tr
+                            v-for="wo in filteredAvailWorkOrders"
+                            :key="wo.id"
+                            class="transition hover:bg-primary-light/25"
+                        >
+                            <td class="whitespace-nowrap px-3 py-2 align-middle">
+                                <div class="flex items-center gap-1.5">
+                                    <Link
+                                        :href="route('work-orders.show', wo.id)"
+                                        class="font-semibold text-primary hover:underline"
+                                    >
+                                        {{ wo.wo_no }}
+                                    </Link>
+                                    <StatusBadge :tone="statusTone(wo.status)">{{ t(`production.statuses.${wo.status}`) }}</StatusBadge>
+                                </div>
+                            </td>
+                            <td class="px-3 py-2 align-middle">
+                                <div class="truncate font-medium text-ink-primary">{{ fgPrimaryName(wo.part) }}</div>
+                                <div v-if="fgSecondaryNumber(wo.part)" class="truncate text-[11px] text-ink-secondary">{{ fgSecondaryNumber(wo.part) }}</div>
+                            </td>
+                            <td class="whitespace-nowrap px-3 py-2 align-middle text-ink-primary">
+                                {{ wo.part?.model || '—' }}
+                            </td>
+                            <td class="px-3 py-2 align-middle">
+                                <div class="flex flex-wrap gap-1">
+                                    <button
+                                        v-for="m in wo.machines"
+                                        :key="m.machine_id"
+                                        type="button"
+                                        class="inline-flex items-center gap-1 whitespace-nowrap rounded-md border px-2 py-0.5 text-[11px] font-medium transition active:scale-[0.98] motion-reduce:active:scale-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1 focus-visible:ring-offset-surface"
+                                        :class="m.avail_qty > 0
+                                            ? 'border-warning/50 bg-warning/10 text-warning-ink hover:border-primary hover:bg-primary-light/50 hover:text-primary'
+                                            : 'border-success/40 bg-success/10 text-success-ink'"
+                                        @click="openMachineModal(m.machine_id)"
+                                    >
+                                        <span>{{ m.machine_name }}</span>
+                                        <span class="tabular-nums font-semibold">· {{ fmt(m.avail_qty) }}</span>
+                                    </button>
+                                </div>
+                            </td>
+                        </tr>
+                        <tr v-if="filteredAvailWorkOrders.length === 0">
+                            <td colspan="4" class="px-4 py-6 text-center text-xs text-ink-secondary">
+                                <div class="flex flex-col items-center gap-2">
+                                    <span>{{ t('production.availWoEmptySearch') }}</span>
+                                    <button
+                                        type="button"
+                                        class="rounded-md border border-borderline bg-background px-2.5 py-1 text-xs font-medium text-primary transition hover:bg-primary-light focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                                        @click="availSearch = ''"
+                                    >
+                                        {{ t('production.clearSearch') }}
+                                    </button>
+                                </div>
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
             </div>
         </div>
 

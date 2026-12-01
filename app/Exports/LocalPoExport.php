@@ -2,7 +2,9 @@
 
 namespace App\Exports;
 
-use App\Models\IncomingArrivalItem;
+use App\Models\PurchaseOrderItem;
+use App\Models\Supplier;
+use App\Support\PurchaseOrderLimit;
 use Illuminate\Support\Enumerable;
 use Maatwebsite\Excel\Concerns\FromCollection;
 use Maatwebsite\Excel\Concerns\WithColumnWidths;
@@ -15,44 +17,52 @@ class LocalPoExport implements FromCollection, WithColumnWidths, WithHeadings, W
 {
     public function collection(): Enumerable
     {
-        return IncomingArrivalItem::query()
-            ->with(['arrival.supplier', 'part', 'receives'])
-            ->whereHas('arrival', fn ($q) => $q->where('is_local', true))
-            ->join('incoming_arrivals', 'incoming_arrivals.id', '=', 'incoming_arrival_items.arrival_id')
-            ->orderByDesc('incoming_arrivals.invoice_date')
-            ->orderBy('incoming_arrivals.po_no')
-            ->select('incoming_arrival_items.*')
+        return PurchaseOrderItem::query()
+            ->with([
+                'purchaseOrder.supplier',
+                'purchaseOrder.arrivals' => fn ($q) => $q->with('items'),
+                'part.uom',
+            ])
+            ->whereHas('purchaseOrder.supplier', fn ($q) => $q->where('source', Supplier::SOURCE_LOCAL))
+            ->join('purchase_orders', 'purchase_orders.id', '=', 'purchase_order_items.purchase_order_id')
+            ->whereNull('purchase_orders.deleted_at')
+            ->orderByDesc('purchase_orders.po_date')
+            ->orderBy('purchase_orders.po_no')
+            ->select('purchase_order_items.*')
             ->get();
     }
 
     public function headings(): array
     {
         return [
-            'PO No', 'PO Date', 'Supplier', 'Part No', 'Part Name', 'Size',
+            'PO No', 'PO Date', 'Supplier', 'Part No', 'Part Name', 'Model', 'Size',
             'Qty Ordered', 'Unit', 'Price', 'Total Price',
-            'Qty Received', 'Remaining', 'Currency',
+            'Qty Arrived', 'Remaining', 'Currency',
         ];
     }
 
     public function map($item): array
     {
-        $arrival = $item->arrival;
-        $received = (float) $item->receives->sum('qty');
+        $po = $item->purchaseOrder;
+        $arrived = $po ? PurchaseOrderLimit::arrivedQtyFromArrivals($item, $po->arrivals) : 0.0;
+        $qty = (float) ($item->qty ?? 0);
+        $price = (float) ($item->price ?? 0);
 
         return [
-            $arrival?->po_no ?? '',
-            optional($arrival?->invoice_date)->format('Y-m-d') ?? '',
-            $arrival?->supplier?->supplier_name ?? '',
+            $po?->po_no ?? '',
+            optional($po?->po_date)->format('Y-m-d') ?? '',
+            $po?->supplier?->supplier_name ?? '',
             $item->part?->part_number ?? '',
             $item->part?->part_name ?? '',
+            $item->part?->model ?? '',
             $item->size ?? '',
-            (float) $item->qty_goods,
-            $item->unit_goods ?? '',
-            (float) ($item->price ?? 0),
-            (float) ($item->total_price ?? 0),
-            $received,
-            max(0, (float) $item->qty_goods - $received),
-            $arrival?->currency ?? 'IDR',
+            $qty,
+            $item->unit ?? '',
+            $price,
+            $qty * $price,
+            $arrived,
+            max(0, round($qty - $arrived, 4)),
+            $po?->currency ?? 'IDR',
         ];
     }
 
@@ -66,8 +76,8 @@ class LocalPoExport implements FromCollection, WithColumnWidths, WithHeadings, W
     public function columnWidths(): array
     {
         return [
-            'A' => 22, 'B' => 14, 'C' => 24, 'D' => 20, 'E' => 28, 'F' => 14,
-            'G' => 14, 'H' => 10, 'I' => 14, 'J' => 16, 'K' => 14, 'L' => 14, 'M' => 10,
+            'A' => 22, 'B' => 14, 'C' => 24, 'D' => 20, 'E' => 28, 'F' => 18, 'G' => 14,
+            'H' => 14, 'I' => 10, 'J' => 14, 'K' => 16, 'L' => 14, 'M' => 14, 'N' => 10,
         ];
     }
 }

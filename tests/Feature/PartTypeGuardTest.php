@@ -4,7 +4,6 @@ namespace Tests\Feature;
 
 use App\Models\Bom;
 use App\Models\BomItem;
-use App\Models\IncomingArrival;
 use App\Models\Part;
 use App\Models\PartPackingType;
 use App\Models\PartSubstitute;
@@ -105,9 +104,10 @@ class PartTypeGuardTest extends TestCase
             'items' => [['part_id' => $partId, 'qty_goods' => 5, 'unit_goods' => 'PCS', 'weight_nett' => 5]],
         ];
 
+        $initialCount = PurchaseOrder::count();
         $this->post(route('local-pos.store'), $payload($fg->id))->assertSessionHasErrors(['items.0.part_id']);
         $this->post(route('local-pos.store'), $payload($material->id))->assertSessionHasNoErrors();
-        $this->assertSame(1, IncomingArrival::where('is_local', true)->count());
+        $this->assertSame($initialCount + 1, PurchaseOrder::count());
     }
 
     public function test_substitute_rejects_fg_part(): void

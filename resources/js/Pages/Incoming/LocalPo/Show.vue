@@ -1,130 +1,88 @@
 <script setup lang="ts">
 import StatusBadge from '@/Components/StatusBadge.vue';
 import { useI18n } from 'vue-i18n';
-import { computed } from 'vue';
 import AppLayout from '@/Layouts/AppLayout.vue';
 import BackButton from '@/Components/BackButton.vue';
-import ActionButton from '@/Components/ActionButton.vue';
 import { Head, Link } from '@inertiajs/vue3';
-import type { IncomingArrival, IncomingReceive } from '@/types';
+import { formatDate } from '@/utils/date';
+import type { PurchaseOrder } from '@/types';
 
 const { t } = useI18n();
 
-interface PendingRow {
-    item: IncomingArrival['items'] extends (infer T)[] | undefined ? T : never;
-    received: number;
-    remaining: number;
-}
-
-interface ReceiveRow {
-    item: PendingRow['item'];
-    receive: IncomingReceive;
-}
-
 const props = defineProps<{
-    arrival: IncomingArrival;
-    pending: PendingRow[];
+    purchaseOrder: PurchaseOrder;
+    arrivals?: Array<{
+        id: number;
+        arrival_no: string;
+        arrival_type: string;
+        is_local: boolean;
+        invoice_date: string | null;
+        invoice_no: string | null;
+        delivery_note_no: string | null;
+        status: string;
+        iqc_status?: string | null;
+        items_count: number;
+    }>;
 }>();
 
-const receiveRows = computed<ReceiveRow[]>(() =>
-    (props.arrival.items ?? []).flatMap((item) =>
-        (item.receives ?? []).map((receive) => ({ item, receive })),
-    ),
-);
+function formatQty(val: number | null | undefined): string {
+    if (val == null) return '—';
+    return Number(val).toLocaleString('en-US', { maximumFractionDigits: 4 });
+}
 
+function formatPrice(price: number | null): string {
+    if (price == null) return '—';
+
+    const amount = Number(price).toLocaleString('en-US', {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+    });
+
+    return props.purchaseOrder.currency ? `${props.purchaseOrder.currency} ${amount}` : amount;
+}
 </script>
 
 <template>
-    <Head :title="t('incoming.poTitle', { number: arrival.po_no ?? arrival.arrival_no })" />
+    <Head :title="t('incoming.poTitle', { number: purchaseOrder.po_no })" />
     <AppLayout>
         <BackButton :href="route('local-pos.index')" class="mb-4" />
 
         <div class="mb-6 flex flex-wrap items-end justify-between gap-4">
             <div>
-                <h1 class="text-2xl font-bold tracking-tight text-ink-primary">{{ arrival.po_no ?? '—' }}</h1>
+                <h1 class="text-2xl font-bold tracking-tight text-ink-primary">{{ purchaseOrder.po_no }}</h1>
                 <p class="mt-1 text-sm text-ink-secondary">
-                    {{ arrival.supplier?.supplier_name ?? '—' }}
-                    <span v-if="arrival.invoice_no">· {{ t('incoming.invoiceNo') }}: {{ arrival.invoice_no }}</span>
-                    · {{ arrival.arrival_no }}
-                    · <StatusBadge uppercase :status="arrival.status">{{ t('incoming.status_' + arrival.status) }}</StatusBadge>
-                    <span v-if="arrival.transaction_no" class="ml-2 rounded-md bg-primary/10 px-2 py-0.5 text-xs font-semibold text-primary">{{ t('incoming.salesOrder', { number: arrival.transaction_no }) }}</span>
+                    {{ purchaseOrder.supplier?.supplier_name ?? '—' }}
+                    · <StatusBadge uppercase :status="purchaseOrder.status">{{ purchaseOrder.status ? t('incoming.status_' + purchaseOrder.status) : '—' }}</StatusBadge>
                 </p>
             </div>
-            <div class="flex gap-2">
-                <a :href="route('local-pos.export-detail', arrival.id)" class="rounded-md border border-borderline px-4 py-2 text-sm font-medium text-ink-primary transition hover:bg-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1 focus-visible:ring-offset-surface">{{ t('incoming.exportExcel') }}</a>
-                <Link :href="route('local-pos.edit', arrival.id)" class="rounded-md bg-primary px-4 py-2 text-sm font-semibold text-white transition hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1 focus-visible:ring-offset-surface">{{ t('incoming.edit') }}</Link>
-                <Link :href="route('receive.index')" class="rounded-md border border-borderline px-4 py-2 text-sm font-medium text-ink-primary transition hover:bg-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1 focus-visible:ring-offset-surface">{{ t('incoming.receive') }}</Link>
+            <div class="flex flex-wrap gap-2">
+                <a :href="route('local-pos.export-detail', purchaseOrder.id)" class="rounded-md border border-borderline px-4 py-2 text-sm font-medium text-ink-primary transition hover:bg-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1 focus-visible:ring-offset-surface">{{ t('incoming.exportExcel') }}</a>
+                <a :href="route('purchase-orders.print', purchaseOrder.id)" target="_blank" rel="noopener" class="rounded-md border border-borderline bg-surface px-4 py-2 text-sm font-semibold text-ink-primary transition hover:bg-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1 focus-visible:ring-offset-surface">{{ t('incoming.printPo') }}</a>
+                <Link :href="route('incoming-arrivals.create')" class="rounded-md border border-primary bg-surface px-4 py-2 text-sm font-semibold text-primary transition hover:bg-primary-light focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1 focus-visible:ring-offset-surface">{{ t('incoming.arrival') }}</Link>
+                <Link :href="route('local-pos.edit', purchaseOrder.id)" class="rounded-md bg-primary px-4 py-2 text-sm font-semibold text-white transition hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1 focus-visible:ring-offset-surface">{{ t('incoming.edit') }}</Link>
             </div>
         </div>
 
         <div class="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <div v-if="arrival.invoice_no" class="rounded-xl border border-borderline bg-surface p-4">
-                <div class="text-xs font-semibold uppercase tracking-wide text-ink-secondary">{{ t('incoming.invoiceNo') }}</div>
-                <div class="mt-1 text-ink-primary">{{ arrival.invoice_no }}</div>
-            </div>
             <div class="rounded-xl border border-borderline bg-surface p-4">
                 <div class="text-xs font-semibold uppercase tracking-wide text-ink-secondary">{{ t('incoming.poDate') }}</div>
-                <div class="mt-1 text-ink-primary">{{ arrival.invoice_date ?? '—' }}</div>
-            </div>
-            <div class="rounded-xl border border-borderline bg-surface p-4">
-                <div class="text-xs font-semibold uppercase tracking-wide text-ink-secondary">{{ t('incoming.currency') }}</div>
-                <div class="mt-1 text-ink-primary">{{ arrival.currency ?? '—' }}</div>
-            </div>
-            <div class="rounded-xl border border-borderline bg-surface p-4">
-                <div class="text-xs font-semibold uppercase tracking-wide text-ink-secondary">{{ t('incoming.notes') }}</div>
-                <div class="mt-1 text-ink-primary">{{ arrival.notes ?? '—' }}</div>
+                <div class="mt-1 font-semibold text-ink-primary">{{ formatDate(purchaseOrder.po_date) }}</div>
             </div>
             <div class="rounded-xl border border-borderline bg-surface p-4">
                 <div class="text-xs font-semibold uppercase tracking-wide text-ink-secondary">{{ t('incoming.supplier') }}</div>
-                <div class="mt-1 text-ink-primary">{{ arrival.supplier?.supplier_name ?? '—' }}</div>
+                <div class="mt-1 font-semibold text-ink-primary">{{ purchaseOrder.supplier?.supplier_name ?? '—' }}</div>
+            </div>
+            <div class="rounded-xl border border-borderline bg-surface p-4">
+                <div class="text-xs font-semibold uppercase tracking-wide text-ink-secondary">{{ t('incoming.currency') }}</div>
+                <div class="mt-1 font-semibold text-ink-primary">{{ purchaseOrder.currency ?? 'IDR' }}</div>
+            </div>
+            <div class="rounded-xl border border-borderline bg-surface p-4">
+                <div class="text-xs font-semibold uppercase tracking-wide text-ink-secondary">{{ t('incoming.notes') }}</div>
+                <div class="mt-1 text-ink-primary">{{ purchaseOrder.notes ?? '—' }}</div>
             </div>
         </div>
 
         <h2 class="mb-3 text-base font-semibold text-ink-primary">{{ t('incoming.items') }}</h2>
-        <div class="overflow-hidden rounded-xl border border-borderline bg-surface">
-                        <div class="overflow-x-auto">
-    <table class="min-w-full divide-y divide-borderline text-sm">
-                    <thead class="bg-background">
-                        <tr class="text-left text-xs font-semibold uppercase tracking-wide text-ink-secondary">
-                            <th scope="col" class="px-4 py-3">{{ t('incoming.part') }}</th>
-                            <th scope="col" class="px-4 py-3">{{ t('master.model') }}</th>
-                            <th scope="col" class="px-4 py-3">{{ t('incoming.size') }}</th>
-                            <th scope="col" class="px-4 py-3 text-right">{{ t('incoming.qty') }}</th>
-                            <th scope="col" class="px-4 py-3">{{ t('incoming.unit') }}</th>
-                            <th scope="col" class="px-4 py-3 text-right">{{ t('incoming.price') }}</th>
-                            <th scope="col" class="px-4 py-3 text-right">{{ t('incoming.received') }}</th>
-                            <th scope="col" class="px-4 py-3 text-right">{{ t('incoming.remaining') }}</th>
-                            <th scope="col" class="px-4 py-3 text-right">{{ t('incoming.actions') }}</th>
-                        </tr>
-                    </thead>
-                    <tbody class="divide-y divide-borderline">
-                        <tr v-for="p in pending" :key="p.item.id" class="hover:bg-primary-light/40">
-                            <td class="px-4 py-3 font-medium text-ink-primary">
-                                {{ p.item.part?.part_number ?? '—' }}
-                                <div class="text-xs text-ink-secondary">{{ p.item.part?.part_name ?? '' }}</div>
-                            </td>
-                            <td class="px-4 py-3 text-ink-primary">{{ p.item.part?.model || '—' }}</td>
-                            <td class="px-4 py-3 text-ink-primary">{{ p.item.size ?? '—' }}</td>
-                            <td class="px-4 py-3 text-right tabular-nums text-ink-primary">{{ p.item.qty_goods }}</td>
-                            <td class="px-4 py-3 text-ink-primary">{{ p.item.unit_goods ?? '—' }}</td>
-                            <td class="px-4 py-3 text-right tabular-nums text-ink-primary">{{ p.item.price ?? 0 }}</td>
-                            <td class="px-4 py-3 text-right tabular-nums text-ink-primary">{{ p.received }}</td>
-                            <td class="px-4 py-3 text-right tabular-nums font-semibold" :class="p.remaining > 0 ? 'text-warning' : 'text-success'">{{ p.remaining }}</td>
-                            <td class="px-4 py-3">
-                                <div class="flex justify-end gap-1.5">
-                                    <ActionButton :href="route('receive.create', p.item.id)" :label="t('incoming.receiveAction')" variant="view" />
-                                </div>
-                            </td>
-                        </tr>
-                        <tr v-if="!pending.length">
-                            <td colspan="9" class="px-4 py-12 text-center text-sm text-ink-secondary">{{ t('incoming.noItems') }}</td>
-                        </tr>
-                    </tbody>
-                </table>
-            </div>
-        </div>
-
-        <h2 class="mb-3 mt-8 text-base font-semibold text-ink-primary">{{ t('incoming.receiveTag') }}</h2>
         <div class="overflow-hidden rounded-xl border border-borderline bg-surface">
             <div class="overflow-x-auto">
                 <table class="min-w-full divide-y divide-borderline text-sm">
@@ -132,36 +90,72 @@ const receiveRows = computed<ReceiveRow[]>(() =>
                         <tr class="text-left text-xs font-semibold uppercase tracking-wide text-ink-secondary">
                             <th scope="col" class="px-4 py-3">{{ t('incoming.part') }}</th>
                             <th scope="col" class="px-4 py-3">{{ t('master.model') }}</th>
-                            <th scope="col" class="px-4 py-3">{{ t('incoming.tag') }}</th>
+                            <th scope="col" class="px-4 py-3">{{ t('incoming.size') }}</th>
                             <th scope="col" class="px-4 py-3 text-right">{{ t('incoming.qty') }}</th>
-                            <th scope="col" class="px-4 py-3 text-right">{{ t('incoming.netUnit', { unit: 'KGM' }) }}</th>
-                            <th scope="col" class="px-4 py-3">{{ t('incoming.date') }}</th>
-                            <th scope="col" class="px-4 py-3 text-right">{{ t('incoming.actions') }}</th>
+                            <th scope="col" class="px-4 py-3 text-right">{{ t('incoming.arrivedQty') }}</th>
+                            <th scope="col" class="px-4 py-3 text-right">{{ t('incoming.remaining') }}</th>
+                            <th scope="col" class="px-4 py-3">{{ t('incoming.unit') }}</th>
+                            <th scope="col" class="px-4 py-3 text-right">{{ t('incoming.price') }}</th>
                         </tr>
                     </thead>
                     <tbody class="divide-y divide-borderline">
-                        <tr v-for="r in receiveRows" :key="r.receive.id" class="hover:bg-primary-light/40">
+                        <tr v-for="item in purchaseOrder.items" :key="item.id" class="hover:bg-primary-light/40">
                             <td class="px-4 py-3 font-medium text-ink-primary">
-                                {{ r.item.part?.part_number ?? '—' }}
-                                <div class="text-xs text-ink-secondary">{{ r.item.part?.part_name ?? '' }}</div>
+                                {{ item.part?.part_number ?? '—' }}
+                                <div v-if="item.part?.part_name" class="text-xs text-ink-secondary">{{ item.part.part_name }}</div>
                             </td>
-                            <td class="px-4 py-3 text-ink-primary">{{ r.item.part?.model || '—' }}</td>
-                            <td class="px-4 py-3 text-ink-primary">{{ r.receive.tag ?? '—' }}</td>
-                            <td class="px-4 py-3 text-right tabular-nums text-ink-primary">{{ r.receive.qty }}</td>
-                            <td class="px-4 py-3 text-right tabular-nums text-ink-primary">{{ r.receive.net_weight }}</td>
-                            <td class="px-4 py-3 text-ink-primary">{{ r.receive.ata_date ?? '—' }}</td>
-                            <td class="px-4 py-3">
-                                <div class="flex justify-end gap-1.5">
-                                    <a :href="route('receive.label', r.receive.id)" target="_blank" rel="noopener" class="rounded-md border border-borderline px-3 py-1.5 text-xs font-semibold text-primary transition hover:bg-primary-light focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1 focus-visible:ring-offset-surface">{{ t('incoming.label') }}</a>
-                                    <ActionButton :href="route('receive.edit', r.receive.id)" :label="t('incoming.edit')" variant="edit" />
-                                </div>
+                            <td class="px-4 py-3 text-ink-primary">{{ item.part?.model || '—' }}</td>
+                            <td class="px-4 py-3 text-ink-primary">{{ item.size ?? '—' }}</td>
+                            <td class="px-4 py-3 text-right tabular-nums text-ink-primary">{{ formatQty(item.qty) }}</td>
+                            <td class="px-4 py-3 text-right tabular-nums text-ink-secondary">{{ formatQty(item.arrived_qty ?? 0) }}</td>
+                            <td class="px-4 py-3 text-right tabular-nums font-semibold" :class="Number(item.remaining_qty ?? item.qty) <= 0 ? 'text-success' : 'text-warning'">
+                                {{ formatQty(item.remaining_qty ?? item.qty) }}
                             </td>
+                            <td class="px-4 py-3 text-ink-primary">{{ item.unit ?? '—' }}</td>
+                            <td class="px-4 py-3 text-right tabular-nums text-ink-primary">{{ formatPrice(item.price) }}</td>
                         </tr>
-                        <tr v-if="!receiveRows.length">
-                            <td colspan="7" class="px-4 py-12 text-center text-sm text-ink-secondary">{{ t('incoming.noReceipts') }}</td>
+                        <tr v-if="!purchaseOrder.items?.length">
+                            <td colspan="8" class="px-4 py-12 text-center text-sm text-ink-secondary">{{ t('incoming.noItems') }}</td>
                         </tr>
                     </tbody>
                 </table>
+            </div>
+        </div>
+
+        <div class="mt-6">
+            <h2 class="mb-3 min-w-0 break-words text-base font-semibold text-ink-primary">{{ t('incoming.arrivalHistory') }}</h2>
+            <div class="overflow-hidden rounded-xl border border-borderline bg-surface">
+                <div class="overflow-x-auto">
+                    <table class="min-w-full divide-y divide-borderline text-sm">
+                        <thead class="bg-background">
+                            <tr class="text-left text-xs font-semibold text-ink-secondary">
+                                <th scope="col" class="px-4 py-3">{{ t('incoming.arrivalNo') }}</th>
+                                <th scope="col" class="px-4 py-3">{{ t('incoming.date') }}</th>
+                                <th scope="col" class="px-4 py-3">{{ t('incoming.deliveryNoteNo') }} / {{ t('incoming.invoiceNo') }}</th>
+                                <th scope="col" class="px-4 py-3 text-right">{{ t('incoming.items') }}</th>
+                                <th scope="col" class="px-4 py-3">{{ t('incoming.status') }}</th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-borderline">
+                            <tr v-for="arv in arrivals ?? []" :key="arv.id" class="hover:bg-primary-light/40">
+                                <td class="px-4 py-3 font-mono font-semibold text-primary">
+                                    <Link :href="route('incoming-arrivals.show', arv.id)" class="hover:underline">
+                                        {{ arv.arrival_no }}
+                                    </Link>
+                                </td>
+                                <td class="px-4 py-3 whitespace-nowrap text-ink-primary">{{ formatDate(arv.invoice_date) }}</td>
+                                <td class="px-4 py-3 text-ink-primary">{{ arv.delivery_note_no || arv.invoice_no || '—' }}</td>
+                                <td class="px-4 py-3 text-right tabular-nums text-ink-primary">{{ arv.items_count }}</td>
+                                <td class="px-4 py-3">
+                                    <StatusBadge uppercase :status="arv.status">{{ t('incoming.status_' + arv.status) }}</StatusBadge>
+                                </td>
+                            </tr>
+                            <tr v-if="!arrivals?.length">
+                                <td colspan="5" class="px-4 py-10 text-center text-sm text-ink-secondary">{{ t('incoming.noArrivals') }}</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
             </div>
         </div>
     </AppLayout>

@@ -7,10 +7,12 @@ use App\Exports\LocalPoExport;
 use App\Models\IncomingArrival;
 use App\Models\Part;
 use App\Models\PartSubstitute;
+use App\Models\PurchaseOrder;
+use App\Models\PurchaseOrderItem;
 use App\Models\Supplier;
 use App\Rules\PartTypeRule;
 use App\Rules\UomCode;
-use App\Support\DocumentNumber;
+use App\Support\PurchaseOrderLimit;
 use App\Support\RowErrorKeys;
 use App\Support\UomCatalog;
 use Illuminate\Http\RedirectResponse;
@@ -25,84 +27,67 @@ use Maatwebsite\Excel\Facades\Excel;
 
 class LocalPoController extends Controller
 {
-    private function findLocalOrFail(IncomingArrival $arrival): IncomingArrival
+    private function findLocalOrFail(PurchaseOrder $purchaseOrder): PurchaseOrder
     {
-        abort_unless((bool) $arrival->is_local, 404);
+        $purchaseOrder->loadMissing('supplier:id,supplier_code,supplier_name,source');
+        abort_unless($purchaseOrder->supplier?->source === Supplier::SOURCE_LOCAL, 404);
 
-        return $arrival;
+        return $purchaseOrder;
     }
 
     public function index(Request $request): Response
     {
-        Gate::authorize('viewAny', IncomingArrival::class);
+        Gate::authorize('viewAny', PurchaseOrder::class);
 
         $q = strtoupper(trim((string) $request->query('search', '')));
         $supplierId = $request->query('supplier_id');
 
-        $localPos = IncomingArrival::query()
-            ->where('is_local', true)
-            ->with(['supplier:id,supplier_code,supplier_name', 'items.receives'])
+        $localPos = PurchaseOrder::query()
+            ->whereHas('supplier', fn ($qa) => $qa->where('source', Supplier::SOURCE_LOCAL))
+            ->with([
+                'supplier:id,supplier_code,supplier_name,source',
+                'items.part.uom',
+                'arrivals' => fn ($qa) => $qa->with('items'),
+            ])
             ->when($supplierId, fn ($qa) => $qa->where('supplier_id', $supplierId))
             ->when($q !== '', fn ($qa) => $qa->where(function ($inner) use ($q) {
                 $inner->where('po_no', 'ilike', "%{$q}%")
-                    ->orWhere('invoice_no', 'ilike', "%{$q}%")
-                    ->orWhere('arrival_no', 'ilike', "%{$q}%");
+                    ->orWhereHas('supplier', fn ($sq) => $sq->where('supplier_name', 'ilike', "%{$q}%"));
             }))
             ->orderByDesc('created_at')
             ->paginate(10)
             ->withQueryString();
 
-        $localPos->getCollection()->transform(function (IncomingArrival $arrival) {
-            $arrival->items_count = $arrival->items->count();
-            $arrival->remaining_qty = $arrival->items->sum(function ($item) {
-                $received = $item->receives->sum('qty');
-
-                return max(0, (float) $item->qty_goods - (float) $received);
-            });
-
-            return $arrival;
-        });
+        $localPos->getCollection()->transform(fn (PurchaseOrder $po) => $this->appendProgressMetrics($po));
 
         return Inertia::render('Incoming/LocalPo/Index', [
             'localPos' => $localPos,
             'suppliers' => Supplier::select('id', 'supplier_code', 'supplier_name')
-                ->orderBy('supplier_name')->get(),
+                ->where('source', Supplier::SOURCE_LOCAL)
+                ->orderBy('supplier_name')
+                ->get(),
             'filters' => $request->only('search', 'supplier_id'),
         ]);
     }
 
     public function create(): Response
     {
-        Gate::authorize('create', IncomingArrival::class);
+        Gate::authorize('create', PurchaseOrder::class);
 
-        return Inertia::render('Incoming/LocalPo/Form', [
-            'arrival' => null,
-            'suppliers' => Supplier::select('id', 'supplier_code', 'supplier_name', 'source')
-                ->where('source', Supplier::SOURCE_LOCAL)
-                ->where('is_active', true)->orderBy('supplier_name')->get(),
-            'parts' => Part::select('id', 'part_number', 'part_name', 'model', 'size')
-                ->where('is_active', true)
-                ->whereHas('partType', fn ($q) => $q->whereRaw('LOWER(code) != ?', ['fg']))
-                ->orderBy('part_number')->get(),
-            'supplierParts' => PartSubstitute::supplierParts(),
-            'uomCodes' => UomCatalog::codes(),
-            'packingUnits' => UomCatalog::packingUnits(),
-            'defaultUom' => UomCatalog::defaultCode(),
-        ]);
+        return Inertia::render('Incoming/LocalPo/Form', $this->formProps());
     }
 
     public function store(Request $request): RedirectResponse
     {
-        Gate::authorize('create', IncomingArrival::class);
+        Gate::authorize('create', PurchaseOrder::class);
 
         $request->merge(['po_no' => strtoupper(trim((string) $request->input('po_no', '')))]);
-        $request->merge(['invoice_no' => strtoupper(trim((string) $request->input('invoice_no', ''))) ?: null]);
 
         $validated = $this->validateOrRemap($request, [
-            'po_no' => ['required', 'string', 'max:255', Rule::unique('incoming_arrivals', 'po_no')],
-            'invoice_no' => ['nullable', 'string', 'max:255'],
+            'po_no' => ['required', 'string', 'max:255', Rule::unique('purchase_orders', 'po_no')],
             'po_date' => ['required', 'date'],
-            'supplier_id' => ['required', Rule::exists('suppliers', 'id')->where('source', Supplier::SOURCE_LOCAL)],
+            'supplier_id' => ['required', Rule::exists('suppliers', 'id')->where('source', Supplier::SOURCE_LOCAL)->where('is_active', true)],
+            'status' => ['nullable', 'in:draft,confirmed,cancelled'],
             'currency' => ['nullable', 'string', 'max:10'],
             'notes' => ['nullable', 'string'],
             'items' => ['required', 'array', 'min:1'],
@@ -111,69 +96,271 @@ class LocalPoController extends Controller
             'items.*.size' => ['nullable', 'string', 'max:100'],
             'items.*.qty_goods' => ['required', 'numeric', 'min:0.0001'],
             'items.*.unit_goods' => ['required', 'string', 'max:20', new UomCode],
-            'items.*.qty_bundle' => ['nullable', 'numeric', 'min:0'],
-            'items.*.unit_bundle' => ['nullable', 'string', 'max:20', Rule::in(UomCatalog::packingUnits())],
-            'items.*.weight_nett' => ['nullable', 'numeric', 'min:0'],
-            'items.*.weight_gross' => ['nullable', 'numeric', 'min:0'],
             'items.*.price' => ['nullable', 'numeric', 'min:0'],
             'items.*.notes' => ['nullable', 'string'],
         ]);
 
-        $currency = strtoupper(trim((string) ($validated['currency'] ?? 'IDR')));
-        if ($currency === '') {
-            $currency = 'IDR';
-        }
+        $currency = $this->resolveCurrency($validated['currency'] ?? null);
 
-        $createLocalPo = function () use ($validated, $request, $currency) {
-            $arrival = IncomingArrival::create([
-                'arrival_no' => IncomingArrival::generateArrivalNo('LPO'),
+        $po = DB::transaction(function () use ($validated, $request, $currency) {
+            $po = PurchaseOrder::create([
                 'po_no' => $validated['po_no'],
-                'invoice_no' => $validated['invoice_no'] ?? null,
-                'invoice_date' => $validated['po_date'],
-                'supplier_id' => $validated['supplier_id'],
+                'supplier_id' => (int) $validated['supplier_id'],
+                'status' => $validated['status'] ?? 'confirmed',
                 'currency' => $currency,
+                'po_date' => $validated['po_date'],
+                'expected_date' => null,
                 'notes' => $validated['notes'] ?? null,
-                'status' => 'pending',
-                'is_local' => true,
-                'arrival_type' => IncomingArrival::TYPE_LOCAL,
                 'created_by' => $request->user()?->id,
             ]);
 
             foreach ($validated['items'] as $item) {
-                $qtyGoods = (float) $item['qty_goods'];
-                $unitGoods = UomCatalog::normalize((string) $item['unit_goods']);
-                $weightNett = array_key_exists('weight_nett', $item) && $item['weight_nett'] !== null
-                    ? (float) $item['weight_nett']
-                    : (UomCatalog::isWeight($unitGoods) ? $qtyGoods : 0.0);
-                $price = (float) ($item['price'] ?? 0);
-
-                $arrival->items()->create([
+                PurchaseOrderItem::create([
+                    'purchase_order_id' => $po->id,
                     'part_id' => (int) $item['part_id'],
                     // Size selalu diambil dari master; nilai kiriman hanya dipakai
                     // bila supplier + part belum punya size.
                     'size' => $this->resolveSize((int) $validated['supplier_id'], (int) $item['part_id'], $item['size'] ?? null),
-                    'qty_goods' => $qtyGoods,
-                    'unit_goods' => $unitGoods,
-                    'qty_bundle' => (float) ($item['qty_bundle'] ?? 0),
-                    'unit_bundle' => UomCatalog::normalize((string) ($item['unit_bundle'] ?? '')),
-                    'weight_nett' => $weightNett,
-                    'unit_weight' => UomCatalog::WEIGHT,
-                    'weight_gross' => (float) ($item['weight_gross'] ?? 0),
-                    'price' => $price,
-                    'total_price' => $qtyGoods * $price,
+                    'qty' => (float) $item['qty_goods'],
+                    'unit' => UomCatalog::normalize((string) $item['unit_goods']),
+                    'price' => $item['price'] ?? null,
                     'notes' => $item['notes'] ?? null,
                 ]);
             }
 
-            return $arrival;
-        };
+            return $po;
+        });
 
-        $arrival = DocumentNumber::retry(
-            fn () => DB::transaction($createLocalPo),
-            'incoming_arrivals_arrival_no_unique',
-        );
+        return redirect()
+            ->route('local-pos.show', $po)
+            ->with('success', __('Local PO created. Silakan buat Arrival di menu Kedatangan.'));
+    }
 
-        return redirect()->route('local-pos.show', $arrival)->with('success', __('Local PO created. Silakan lakukan receive.'));
+    public function show(PurchaseOrder $localPo): Response
+    {
+        $po = $this->findLocalOrFail($localPo);
+        Gate::authorize('view', $po);
+
+        $po->load([
+            'supplier',
+            'items.part.uom',
+            'arrivals' => fn ($q) => $q->with('items')->orderByDesc('invoice_date')->orderByDesc('id'),
+        ]);
+
+        $this->appendProgressMetrics($po);
+
+        $arrivalsSummary = $po->arrivals->map(fn (IncomingArrival $arv) => [
+            'id' => $arv->id,
+            'arrival_no' => $arv->arrival_no,
+            'arrival_type' => $arv->resolvedArrivalType(),
+            'is_local' => (bool) $arv->is_local,
+            'invoice_date' => $arv->invoice_date?->toDateString() ?? (is_string($arv->invoice_date) ? substr($arv->invoice_date, 0, 10) : null),
+            'invoice_no' => $arv->invoice_no,
+            'delivery_note_no' => $arv->delivery_note_no,
+            'status' => $arv->status,
+            'iqc_status' => $arv->iqc_status,
+            'items_count' => $arv->items->count(),
+        ])->values()->all();
+
+        return Inertia::render('Incoming/LocalPo/Show', [
+            'purchaseOrder' => $po,
+            'arrivals' => $arrivalsSummary,
+        ]);
+    }
+
+    public function edit(PurchaseOrder $localPo): Response
+    {
+        $po = $this->findLocalOrFail($localPo);
+        Gate::authorize('update', $po);
+
+        $po->load(['supplier:id,supplier_code,supplier_name,source', 'items.part:id,part_number,part_name,model,size']);
+
+        return Inertia::render('Incoming/LocalPo/Form', $this->formProps($po));
+    }
+
+    public function update(Request $request, PurchaseOrder $localPo): RedirectResponse
+    {
+        $po = $this->findLocalOrFail($localPo);
+        Gate::authorize('update', $po);
+
+        $request->merge(['po_no' => strtoupper(trim((string) $request->input('po_no', '')))]);
+
+        $validated = $this->validateOrRemap($request, [
+            'po_no' => ['required', 'string', 'max:255', Rule::unique('purchase_orders', 'po_no')->ignore($po->id)],
+            'po_date' => ['required', 'date'],
+            'supplier_id' => ['required', Rule::exists('suppliers', 'id')->where('source', Supplier::SOURCE_LOCAL)],
+            'status' => ['nullable', 'in:draft,confirmed,cancelled'],
+            'currency' => ['nullable', 'string', 'max:10'],
+            'notes' => ['nullable', 'string'],
+            'items' => ['required', 'array', 'min:1'],
+            'items.*.id' => ['nullable', 'integer'],
+            'items.*.uid' => RowErrorKeys::rules(),
+            'items.*.part_id' => ['required', 'exists:parts,id', PartTypeRule::notFg(), Rule::exists('part_substitutes', 'substitute_part_id')->where(fn ($q) => $q->where('supplier_id', (int) $request->input('supplier_id'))->where('is_active', true))],
+            'items.*.size' => ['nullable', 'string', 'max:100'],
+            'items.*.qty_goods' => ['required', 'numeric', 'min:0.0001'],
+            'items.*.unit_goods' => ['required', 'string', 'max:20', new UomCode],
+            'items.*.price' => ['nullable', 'numeric', 'min:0'],
+            'items.*.notes' => ['nullable', 'string'],
+        ]);
+
+        if ((int) $validated['supplier_id'] !== (int) $po->supplier_id) {
+            throw ValidationException::withMessages([
+                'supplier_id' => __('Pemasok tidak dapat diubah setelah PO disimpan.'),
+            ]);
+        }
+
+        $currency = $this->resolveCurrency($validated['currency'] ?? null);
+
+        $blocked = DB::transaction(function () use ($po, $validated, $request, $currency) {
+            $po->update([
+                'po_no' => $validated['po_no'],
+                'supplier_id' => (int) $validated['supplier_id'],
+                'status' => $validated['status'] ?? $po->status,
+                'currency' => $currency,
+                'po_date' => $validated['po_date'],
+                'notes' => $validated['notes'] ?? null,
+                'updated_by' => $request->user()?->id,
+            ]);
+
+            $activeArrivedParts = $po->arrivals()
+                ->where(fn ($q) => $q->whereNull('status')->orWhere('status', '!=', 'cancelled'))
+                ->with('items:id,arrival_id,part_id')
+                ->get()
+                ->flatMap(fn (IncomingArrival $arv) => $arv->items->pluck('part_id'))
+                ->filter()
+                ->map(fn ($id) => (int) $id)
+                ->unique()
+                ->all();
+
+            $inputIds = collect($validated['items'])
+                ->pluck('id')->filter()->map(fn ($id) => (int) $id)->all();
+
+            foreach ($po->items()->with('part:id,part_number')->whereNotIn('id', $inputIds)->get() as $doomed) {
+                if (in_array((int) $doomed->part_id, $activeArrivedParts, true)) {
+                    return __('Item :number sudah ada kedatangan, tidak bisa dihapus via Edit.', ['number' => $doomed->part?->part_number]);
+                }
+                $doomed->delete();
+            }
+
+            foreach ($validated['items'] as $itemData) {
+                $partId = (int) $itemData['part_id'];
+                $attributes = [
+                    'part_id' => $partId,
+                    'size' => $this->resolveSize((int) $validated['supplier_id'], $partId, $itemData['size'] ?? null),
+                    'qty' => (float) $itemData['qty_goods'],
+                    'unit' => UomCatalog::normalize((string) $itemData['unit_goods']),
+                    'price' => $itemData['price'] ?? null,
+                    'notes' => $itemData['notes'] ?? null,
+                ];
+
+                if (! empty($itemData['id'])) {
+                    $itemModel = $po->items()->with('part:id,part_number')->findOrFail((int) $itemData['id']);
+                    if (in_array((int) $itemModel->part_id, $activeArrivedParts, true) && (int) $itemModel->part_id !== $partId) {
+                        return __('Item :number sudah ada kedatangan, part tidak boleh diganti.', ['number' => $itemModel->part?->part_number]);
+                    }
+                    $itemModel->update($attributes);
+                } else {
+                    $po->items()->create($attributes);
+                }
+            }
+
+            return null;
+        });
+
+        if ($blocked !== null) {
+            return back()->withInput()->withErrors(['items' => $blocked]);
+        }
+
+        return redirect()->route('local-pos.show', $po)->with('success', __('Local PO updated.'));
+    }
+
+    public function destroy(PurchaseOrder $localPo): RedirectResponse
+    {
+        $po = $this->findLocalOrFail($localPo);
+        Gate::authorize('delete', $po);
+
+        $hasActiveArrivals = $po->arrivals()
+            ->where(fn ($q) => $q->whereNull('status')->orWhere('status', '!=', 'cancelled'))
+            ->exists();
+        $hasReceives = $po->arrivals()->whereHas('items.receives')->exists();
+
+        if ($hasActiveArrivals || $hasReceives) {
+            return back()->with('error', __('Local PO tidak dapat dihapus karena sudah memiliki kedatangan/penerimaan. Hapus kedatangan terlebih dahulu.'));
+        }
+
+        DB::transaction(function () use ($po) {
+            $po->items()->delete();
+            $po->delete();
+        });
+
+        return redirect()->route('local-pos.index')->with('success', __('Local PO deleted.'));
+    }
+
+    public function export()
+    {
+        Gate::authorize('viewAny', PurchaseOrder::class);
+
+        return Excel::download(new LocalPoExport, 'local_po_'.date('Y-m-d_His').'.xlsx');
+    }
+
+    public function exportDetail(PurchaseOrder $localPo)
+    {
+        $po = $this->findLocalOrFail($localPo);
+        Gate::authorize('view', $po);
+
+        $poNo = preg_replace('/[^A-Za-z0-9_-]/', '_', $po->po_no ?? 'PO');
+
+        return Excel::download(new LocalPoDetailExport($po), 'local_po_'.$poNo.'_'.date('Y-m-d').'.xlsx');
+    }
+
+    /**
+     * Props bersama untuk form tambah/ubah Local PO.
+     *
+     * @return array<string, mixed>
+     */
+    private function formProps(?PurchaseOrder $purchaseOrder = null): array
+    {
+        return [
+            'purchaseOrder' => $purchaseOrder,
+            'suppliers' => Supplier::select('id', 'supplier_code', 'supplier_name', 'source')
+                ->where('source', Supplier::SOURCE_LOCAL)
+                ->where('is_active', true)
+                ->orderBy('supplier_name')
+                ->get(),
+            'parts' => Part::select('id', 'part_number', 'part_name', 'model', 'size')
+                ->where('is_active', true)
+                ->whereHas('partType', fn ($q) => $q->whereRaw('LOWER(code) != ?', ['fg']))
+                ->orderBy('part_number')
+                ->get(),
+            'supplierParts' => PartSubstitute::supplierParts(),
+            'uomCodes' => UomCatalog::codes(),
+            'defaultUom' => UomCatalog::defaultCode(),
+        ];
+    }
+
+    /**
+     * Hitung ringkasan tiba/sisa PO per item dan keseluruhan berdasarkan Arrival aktif.
+     */
+    private function appendProgressMetrics(PurchaseOrder $po): PurchaseOrder
+    {
+        $totalRemaining = 0.0;
+        $totalArrived = 0.0;
+
+        foreach ($po->items as $item) {
+            $arrivedRounded = PurchaseOrderLimit::arrivedQtyFromArrivals($item, $po->arrivals);
+            $remainingRounded = max(0.0, round((float) $item->qty - $arrivedRounded, 4));
+            $item->setAttribute('arrived_qty', $arrivedRounded);
+            $item->setAttribute('remaining_qty', $remainingRounded);
+
+            $totalArrived += $arrivedRounded;
+            $totalRemaining += $remainingRounded;
+        }
+
+        $po->setAttribute('items_count', $po->items->count());
+        $po->setAttribute('arrived_qty', round($totalArrived, 4));
+        $po->setAttribute('remaining_qty', round($totalRemaining, 4));
+
+        return $po;
     }
 
     /**
@@ -195,6 +382,13 @@ class LocalPoController extends Controller
         return $value !== '' ? $value : null;
     }
 
+    private function resolveCurrency(?string $submitted): string
+    {
+        $value = strtoupper(trim((string) $submitted));
+
+        return $value !== '' ? $value : 'IDR';
+    }
+
     /**
      * Validasi Local PO dengan key error per baris mengikuti `uid` baris.
      *
@@ -208,213 +402,5 @@ class LocalPoController extends Controller
         } catch (ValidationException $exception) {
             RowErrorKeys::remap($exception, (array) $request->input('items', []));
         }
-    }
-
-    public function show(IncomingArrival $localPo): Response
-    {
-        $arrival = $this->findLocalOrFail($localPo);
-        Gate::authorize('view', $arrival);
-
-        $arrival->load(['supplier', 'items.part', 'items.receives']);
-
-        $pending = collect($arrival->items)->map(function ($item) {
-            $received = $item->receives->sum('qty');
-
-            return [
-                'item' => $item,
-                'received' => (float) $received,
-                'remaining' => max(0, (float) $item->qty_goods - (float) $received),
-            ];
-        });
-
-        return Inertia::render('Incoming/LocalPo/Show', [
-            'arrival' => $arrival,
-            'pending' => $pending,
-        ]);
-    }
-
-    public function edit(IncomingArrival $localPo): Response
-    {
-        $arrival = $this->findLocalOrFail($localPo);
-        Gate::authorize('update', $arrival);
-
-        $arrival->load(['supplier', 'items.part']);
-
-        return Inertia::render('Incoming/LocalPo/Form', [
-            'arrival' => $arrival,
-            'suppliers' => Supplier::select('id', 'supplier_code', 'supplier_name', 'source')
-                ->where('source', Supplier::SOURCE_LOCAL)
-                ->where('is_active', true)->orderBy('supplier_name')->get(),
-            'parts' => Part::select('id', 'part_number', 'part_name', 'model', 'size')
-                ->where('is_active', true)
-                ->whereHas('partType', fn ($q) => $q->whereRaw('LOWER(code) != ?', ['fg']))
-                ->orderBy('part_number')->get(),
-            'supplierParts' => PartSubstitute::supplierParts(),
-            'uomCodes' => UomCatalog::codes(),
-            'packingUnits' => UomCatalog::packingUnits(),
-            'defaultUom' => UomCatalog::defaultCode(),
-        ]);
-    }
-
-    public function update(Request $request, IncomingArrival $localPo): RedirectResponse
-    {
-        $arrival = $this->findLocalOrFail($localPo);
-        Gate::authorize('update', $arrival);
-
-        $hasInvoiceNo = $request->has('invoice_no');
-        $request->merge(['po_no' => strtoupper(trim((string) $request->input('po_no', '')))]);
-        if ($hasInvoiceNo) {
-            $request->merge(['invoice_no' => strtoupper(trim((string) $request->input('invoice_no', ''))) ?: null]);
-        }
-
-        $validated = $this->validateOrRemap($request, [
-            'po_no' => ['required', 'string', 'max:255', Rule::unique('incoming_arrivals', 'po_no')->ignore($arrival->id)],
-            'invoice_no' => ['nullable', 'string', 'max:255'],
-            'po_date' => ['required', 'date'],
-            'supplier_id' => ['required', Rule::exists('suppliers', 'id')->where('source', Supplier::SOURCE_LOCAL)],
-            'currency' => ['nullable', 'string', 'max:10'],
-            'notes' => ['nullable', 'string'],
-            'items' => ['required', 'array', 'min:1'],
-            'items.*.id' => ['nullable', 'integer'],
-            'items.*.uid' => RowErrorKeys::rules(),
-            'items.*.part_id' => ['required', 'exists:parts,id', PartTypeRule::notFg(), Rule::exists('part_substitutes', 'substitute_part_id')->where(fn ($q) => $q->where('supplier_id', (int) $request->input('supplier_id'))->where('is_active', true))],
-            'items.*.size' => ['nullable', 'string', 'max:100'],
-            'items.*.qty_goods' => ['required', 'numeric', 'min:0.0001'],
-            'items.*.unit_goods' => ['required', 'string', 'max:20', new UomCode],
-            'items.*.qty_bundle' => ['nullable', 'numeric', 'min:0'],
-            'items.*.unit_bundle' => ['nullable', 'string', 'max:20', Rule::in(UomCatalog::packingUnits())],
-            'items.*.weight_nett' => ['nullable', 'numeric', 'min:0'],
-            'items.*.weight_gross' => ['nullable', 'numeric', 'min:0'],
-            'items.*.price' => ['nullable', 'numeric', 'min:0'],
-            'items.*.notes' => ['nullable', 'string'],
-        ]);
-
-        if ((int) $validated['supplier_id'] !== (int) $arrival->supplier_id) {
-            throw ValidationException::withMessages([
-                'supplier_id' => __('Pemasok tidak dapat diubah setelah PO disimpan.'),
-            ]);
-        }
-
-        $blocked = DB::transaction(function () use ($arrival, $validated, $hasInvoiceNo) {
-            $headerData = [
-                'po_no' => $validated['po_no'],
-                'invoice_date' => $validated['po_date'],
-                'supplier_id' => $validated['supplier_id'],
-                'currency' => strtoupper($validated['currency'] ?? 'IDR'),
-                'notes' => $validated['notes'] ?? null,
-            ];
-            if ($hasInvoiceNo) {
-                $headerData['invoice_no'] = $validated['invoice_no'] ?? null;
-            }
-            $arrival->update($headerData);
-
-            $inputIds = collect($validated['items'])
-                ->pluck('id')->filter()->map(fn ($id) => (int) $id)->all();
-
-            $toDelete = $arrival->items()->whereNotIn('id', $inputIds)->get();
-            foreach ($toDelete as $doomed) {
-                if ($doomed->receives()->exists()) {
-                    return __('Item :number sudah ada receive, tidak bisa dihapus via Edit.', ['number' => $doomed->part?->part_number]);
-                }
-                $doomed->delete();
-            }
-
-            foreach ($validated['items'] as $itemData) {
-                $qtyGoods = (float) $itemData['qty_goods'];
-                $unitGoods = UomCatalog::normalize((string) $itemData['unit_goods']);
-                $price = (float) ($itemData['price'] ?? 0);
-
-                $data = [
-                    'part_id' => (int) $itemData['part_id'],
-                    'size' => $this->resolveSize((int) $validated['supplier_id'], (int) $itemData['part_id'], $itemData['size'] ?? null),
-                    'qty_goods' => $qtyGoods,
-                    'unit_goods' => $unitGoods,
-                    'unit_weight' => UomCatalog::WEIGHT,
-                    'price' => $price,
-                    'total_price' => $qtyGoods * $price,
-                    'notes' => $itemData['notes'] ?? null,
-                ];
-
-                // Invoice No, Packing Qty, Packing Type, Net Weight, dan Gross Weight sudah tidak diisi
-                // dari form. Jangan timpa nilai lama saat edit jika tidak dikirim di payload.
-                if (array_key_exists('qty_bundle', $itemData)) {
-                    $data['qty_bundle'] = (float) ($itemData['qty_bundle'] ?? 0);
-                } elseif (empty($itemData['id'])) {
-                    $data['qty_bundle'] = 0;
-                }
-
-                if (array_key_exists('unit_bundle', $itemData)) {
-                    $data['unit_bundle'] = UomCatalog::normalize((string) ($itemData['unit_bundle'] ?? ''));
-                } elseif (empty($itemData['id'])) {
-                    $data['unit_bundle'] = null;
-                }
-
-                if (array_key_exists('weight_nett', $itemData) && $itemData['weight_nett'] !== null) {
-                    $data['weight_nett'] = (float) $itemData['weight_nett'];
-                } elseif (UomCatalog::isWeight($unitGoods)) {
-                    $data['weight_nett'] = $qtyGoods;
-                } elseif (empty($itemData['id'])) {
-                    $data['weight_nett'] = 0;
-                }
-
-                if (array_key_exists('weight_gross', $itemData)) {
-                    $data['weight_gross'] = (float) $itemData['weight_gross'];
-                } elseif (empty($itemData['id'])) {
-                    $data['weight_gross'] = 0;
-                }
-
-                if (! empty($itemData['id'])) {
-                    $itemModel = $arrival->items()->findOrFail((int) $itemData['id']);
-                    if ($itemModel->receives()->exists() && (int) $itemModel->part_id !== (int) $data['part_id']) {
-                        return __('Item :number sudah ada receive, part tidak boleh diganti.', ['number' => $itemModel->part?->part_number]);
-                    }
-                    $itemModel->update($data);
-                } else {
-                    $arrival->items()->create($data);
-                }
-            }
-
-            return null;
-        });
-
-        if ($blocked !== null) {
-            return back()->withInput()->withErrors(['items' => $blocked]);
-        }
-
-        return redirect()->route('local-pos.index')->with('success', __('Local PO updated.'));
-    }
-
-    public function destroy(IncomingArrival $localPo): RedirectResponse
-    {
-        $arrival = $this->findLocalOrFail($localPo);
-        Gate::authorize('delete', $arrival);
-
-        if ($arrival->items()->whereHas('receives')->exists()) {
-            return back()->with('error', __('Local PO tidak dapat dihapus karena sudah memiliki penerimaan. Hapus penerimaan terlebih dahulu.'));
-        }
-
-        DB::transaction(function () use ($arrival) {
-            $arrival->items()->delete();
-            $arrival->delete();
-        });
-
-        return redirect()->route('local-pos.index')->with('success', __('Local PO deleted.'));
-    }
-
-    public function export()
-    {
-        Gate::authorize('viewAny', IncomingArrival::class);
-
-        return Excel::download(new LocalPoExport, 'local_po_'.date('Y-m-d_His').'.xlsx');
-    }
-
-    public function exportDetail(IncomingArrival $localPo)
-    {
-        $arrival = $this->findLocalOrFail($localPo);
-        Gate::authorize('view', $arrival);
-
-        $poNo = preg_replace('/[^A-Za-z0-9_-]/', '_', $arrival->po_no ?? $arrival->invoice_no ?? 'PO');
-
-        return Excel::download(new LocalPoDetailExport($arrival), 'local_po_'.$poNo.'_'.date('Y-m-d').'.xlsx');
     }
 }

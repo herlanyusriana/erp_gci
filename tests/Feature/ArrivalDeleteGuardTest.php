@@ -6,6 +6,7 @@ use App\Models\IncomingArrival;
 use App\Models\IncomingArrivalItem;
 use App\Models\IncomingReceive;
 use App\Models\Part;
+use App\Models\PurchaseOrder;
 use App\Models\Supplier;
 use App\Models\User;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
@@ -74,14 +75,27 @@ class ArrivalDeleteGuardTest extends TestCase
 
     public function test_deleting_a_local_po_with_receives_is_refused(): void
     {
+        $localSupplier = Supplier::where('source', Supplier::SOURCE_LOCAL)->firstOrFail();
+        $po = PurchaseOrder::create([
+            'po_no' => 'LPO-DEL-'.Str::upper(Str::random(6)),
+            'supplier_id' => $localSupplier->id,
+            'status' => 'confirmed',
+            'currency' => 'IDR',
+            'po_date' => now()->toDateString(),
+        ]);
+
         $arrival = $this->makeArrival(local: true);
+        $arrival->update([
+            'supplier_id' => $localSupplier->id,
+            'purchase_order_id' => $po->id,
+        ]);
         $this->addReceive($this->addItem($arrival));
 
-        $this->delete(route('local-pos.destroy', $arrival))
+        $this->delete(route('local-pos.destroy', $po))
             ->assertRedirect()
             ->assertSessionHas('error');
 
-        $this->assertNotSoftDeleted('incoming_arrivals', ['id' => $arrival->id]);
+        $this->assertNotSoftDeleted('purchase_orders', ['id' => $po->id]);
     }
 
     public function test_deleting_an_arrival_without_receives_still_works(): void

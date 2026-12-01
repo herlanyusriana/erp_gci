@@ -235,6 +235,8 @@ export interface PurchaseOrder {
     expected_date: string | null;
     notes: string | null;
     items_count?: number;
+    arrived_qty?: number;
+    remaining_qty?: number;
     supplier?: Pick<Supplier, 'id' | 'supplier_code' | 'supplier_name'> | null;
     items?: PurchaseOrderItem[];
 }

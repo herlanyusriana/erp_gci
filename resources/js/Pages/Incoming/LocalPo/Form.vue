@@ -7,7 +7,7 @@ import BackButton from '@/Components/BackButton.vue';
 import InputError from '@/Components/InputError.vue';
 import PartSelect from '@/Components/PartSelect.vue';
 import SearchableSelect from '@/Components/SearchableSelect.vue';
-import type { IncomingArrival } from '@/types';
+import type { PurchaseOrder } from '@/types';
 
 const { t } = useI18n();
 
@@ -27,7 +27,7 @@ interface ItemRow {
 interface SupplierPart { supplier_id: number; part_id: number; part_number: string | null; part_name: string | null; model?: string | null; size?: string | null; uom?: string | null; }
 
 const props = defineProps<{
-    arrival?: IncomingArrival | null;
+    purchaseOrder?: PurchaseOrder | null;
     suppliers: SupplierOpt[];
     parts: PartOpt[];
     supplierParts: SupplierPart[];
@@ -35,7 +35,7 @@ const props = defineProps<{
     defaultUom?: string;
 }>();
 
-const editing = computed(() => !!props.arrival);
+const editing = computed(() => !!props.purchaseOrder);
 const isLocked = editing;
 
 const defaultUomCode = computed(() => props.defaultUom || (props.uomCodes[0] ?? ''));
@@ -44,14 +44,14 @@ let rowUid = 0;
 const newRow = (): ItemRow => ({ uid: ++rowUid, id: null, part_id: '', size: '', qty_goods: '', unit_goods: defaultUomCode.value, price: '', notes: '' });
 
 const seedRows = (): ItemRow[] => {
-    if (props.arrival?.items?.length) {
-        return props.arrival.items.map((it) => ({
+    if (props.purchaseOrder?.items?.length) {
+        return props.purchaseOrder.items.map((it) => ({
             uid: ++rowUid,
             id: it.id,
             part_id: it.part_id ?? '',
             size: it.size ?? '',
-            qty_goods: it.qty_goods,
-            unit_goods: it.unit_goods ?? defaultUomCode.value,
+            qty_goods: it.qty,
+            unit_goods: it.unit ?? defaultUomCode.value,
             price: it.price ?? '',
             notes: it.notes ?? '',
         }));
@@ -62,11 +62,12 @@ const seedRows = (): ItemRow[] => {
 const rows = ref<ItemRow[]>(seedRows());
 
 const form = useForm({
-    po_no: props.arrival?.po_no ?? '',
-    po_date: props.arrival?.invoice_date?.slice(0, 10) ?? '',
-    supplier_id: props.arrival?.supplier_id ?? ('' as number | ''),
-    currency: props.arrival?.currency ?? 'IDR',
-    notes: props.arrival?.notes ?? '',
+    po_no: props.purchaseOrder?.po_no ?? '',
+    po_date: props.purchaseOrder?.po_date?.slice(0, 10) ?? '',
+    supplier_id: props.purchaseOrder?.supplier_id ?? ('' as number | ''),
+    status: props.purchaseOrder?.status ?? 'confirmed',
+    currency: props.purchaseOrder?.currency ?? 'IDR',
+    notes: props.purchaseOrder?.notes ?? '',
     items: [] as any[],
 });
 
@@ -186,8 +187,8 @@ function submit() {
             notes: r.notes,
         })) as any;
 
-    if (editing.value && props.arrival) {
-        form.put(route('local-pos.update', props.arrival.id));
+    if (editing.value && props.purchaseOrder) {
+        form.put(route('local-pos.update', props.purchaseOrder.id));
     } else {
         form.post(route('local-pos.store'));
     }
@@ -237,7 +238,16 @@ function submit() {
                         <label class="text-xs font-semibold text-ink-secondary">{{ t('incoming.currency') }}</label>
                         <input :aria-label="t('incoming.currency')" v-model="form.currency" type="text" placeholder="IDR" maxlength="10" class="mt-1 w-full rounded-lg border-borderline bg-surface px-3 py-2 text-sm text-ink-primary focus:border-primary focus:ring-primary" />
                     </div>
-                    <div class="sm:col-span-2">
+                    <div v-if="editing">
+                        <label class="text-xs font-semibold text-ink-secondary">{{ t('incoming.status') }}</label>
+                        <select :aria-label="t('incoming.status')" v-model="form.status" class="mt-1 w-full rounded-lg border-borderline bg-surface px-3 py-2 text-sm text-ink-primary focus:border-primary focus:ring-primary">
+                            <option value="draft">{{ t('incoming.status_draft') }}</option>
+                            <option value="confirmed">{{ t('incoming.status_confirmed') }}</option>
+                            <option value="cancelled">{{ t('incoming.status_cancelled') }}</option>
+                        </select>
+                        <InputError :message="form.errors.status" class="mt-1" />
+                    </div>
+                    <div :class="editing ? '' : 'sm:col-span-2'">
                         <label class="text-xs font-semibold text-ink-secondary">{{ t('incoming.notes') }}</label>
                         <input :aria-label="t('incoming.notes')" v-model="form.notes" type="text" class="mt-1 w-full rounded-lg border-borderline bg-surface px-3 py-2 text-sm text-ink-primary focus:border-primary focus:ring-primary" />
                     </div>

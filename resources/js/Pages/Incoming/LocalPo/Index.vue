@@ -7,14 +7,15 @@ import AppLayout from '@/Layouts/AppLayout.vue';
 import BackButton from '@/Components/BackButton.vue';
 import ActionButton from '@/Components/ActionButton.vue';
 import Pagination from '@/Components/Pagination.vue';
-import type { IncomingArrival, Paginated } from '@/types';
+import { formatDate } from '@/utils/date';
+import type { PurchaseOrder, Paginated } from '@/types';
 
 const { t } = useI18n();
 
 interface SupplierOpt { id: number; supplier_code: string | null; supplier_name: string; }
 
 const props = defineProps<{
-    localPos: Paginated<IncomingArrival>;
+    localPos: Paginated<PurchaseOrder>;
     suppliers: SupplierOpt[];
     filters: { search?: string; supplier_id?: string };
 }>();
@@ -33,6 +34,10 @@ function doSearch() {
     }, 300);
 }
 
+function formatQty(val: number | null | undefined): string {
+    if (val == null) return '—';
+    return Number(val).toLocaleString('en-US', { maximumFractionDigits: 4 });
+}
 
 function remove(id: number, no: string | null) {
     if (confirm(t('incoming.deleteLocal', { number: no ?? '' }))) {
@@ -72,7 +77,7 @@ function remove(id: number, no: string | null) {
             <table class="min-w-full divide-y divide-borderline text-sm">
                 <thead class="bg-background">
                     <tr class="text-left text-xs font-semibold uppercase tracking-wide text-ink-secondary">
-                        <th scope="col" class="px-4 py-3">{{ t('incoming.poArrival') }}</th>
+                        <th scope="col" class="px-4 py-3">{{ t('incoming.poNo') }}</th>
                         <th scope="col" class="px-4 py-3">{{ t('incoming.poDate') }}</th>
                         <th scope="col" class="px-4 py-3">{{ t('incoming.supplier') }}</th>
                         <th scope="col" class="px-4 py-3 text-right">{{ t('incoming.items') }}</th>
@@ -84,23 +89,21 @@ function remove(id: number, no: string | null) {
                 <tbody class="divide-y divide-borderline">
                     <tr v-for="po in localPos.data" :key="po.id" class="hover:bg-primary-light/40">
                         <td class="px-4 py-3 font-medium text-ink-primary">
-                            <Link :href="route('local-pos.show', po.id)" class="hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1 focus-visible:ring-offset-surface">{{ po.po_no ?? '—' }}</Link>
-                            <div class="text-xs text-ink-secondary">
-                                {{ po.invoice_no ? `${t('incoming.invoiceNo')}: ${po.invoice_no} · ` : '' }}{{ po.arrival_no }}
-                            </div>
+                            <Link :href="route('local-pos.show', po.id)" class="text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1 focus-visible:ring-offset-surface">{{ po.po_no }}</Link>
                         </td>
-                        <td class="px-4 py-3 text-ink-primary">{{ po.invoice_date ?? '—' }}</td>
+                        <td class="px-4 py-3 whitespace-nowrap text-ink-primary">{{ formatDate(po.po_date) }}</td>
                         <td class="px-4 py-3 text-ink-primary">{{ po.supplier?.supplier_name ?? '—' }}</td>
                         <td class="px-4 py-3 text-right tabular-nums text-ink-primary">{{ po.items_count ?? 0 }}</td>
-                        <td class="px-4 py-3 text-right tabular-nums font-semibold" :class="(po.remaining_qty ?? 0) > 0 ? 'text-warning' : 'text-success'">{{ po.remaining_qty ?? 0 }}</td>
+                        <td class="px-4 py-3 text-right tabular-nums font-semibold" :class="(po.remaining_qty ?? 0) > 0 ? 'text-warning' : 'text-success'">{{ formatQty(po.remaining_qty ?? 0) }}</td>
                         <td class="px-4 py-3">
-                            <StatusBadge uppercase :status="po.status">{{ t('incoming.status_' + po.status) }}</StatusBadge>
+                            <StatusBadge uppercase :status="po.status">{{ po.status ? t('incoming.status_' + po.status) : '—' }}</StatusBadge>
                         </td>
                         <td class="px-4 py-3">
                             <div class="flex justify-end gap-1.5">
+                                <ActionButton :href="`/purchase-orders/${po.id}/print`" :label="t('incoming.printPo')" variant="print" />
                                 <ActionButton :href="route('local-pos.show', po.id)" :label="t('incoming.view')" variant="view" />
                                 <ActionButton :href="route('local-pos.edit', po.id)" :label="t('incoming.edit')" variant="edit" />
-                                <ActionButton :label="t('incoming.delete')" variant="delete" @click="remove(po.id, po.po_no ?? po.arrival_no)" />
+                                <ActionButton :label="t('incoming.delete')" variant="delete" @click="remove(po.id, po.po_no)" />
                             </div>
                         </td>
                     </tr>

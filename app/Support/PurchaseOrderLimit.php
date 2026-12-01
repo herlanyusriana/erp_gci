@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Support;
 
+use App\Models\IncomingArrival;
 use App\Models\IncomingArrivalItem;
 use App\Models\IncomingReceive;
 use App\Models\PurchaseOrderItem;
@@ -250,5 +251,45 @@ final class PurchaseOrderLimit
         }
 
         return $total;
+    }
+
+    /**
+     * Hitung total kuantitas tiba untuk satu item PO dari koleksi arrival yang sudah dimuat.
+     *
+     * @param  iterable<int, IncomingArrival>  $arrivals
+     */
+    public static function arrivedQtyFromArrivals(PurchaseOrderItem $item, iterable $arrivals): float
+    {
+        $poUnit = UomCatalog::normalize($item->unit)
+            ?? UomCatalog::normalize($item->part?->uom?->code)
+            ?? UomCatalog::WEIGHT;
+
+        $arrived = 0.0;
+
+        foreach ($arrivals as $arrival) {
+            if ($arrival->status === 'cancelled') {
+                continue;
+            }
+
+            foreach ($arrival->items as $arrItem) {
+                if ((int) $arrItem->part_id !== (int) $item->part_id) {
+                    continue;
+                }
+
+                $contribution = self::itemContributionForPoUnit(
+                    (float) $arrItem->qty_goods,
+                    $arrItem->unit_goods,
+                    $arrItem->weight_nett !== null ? (float) $arrItem->weight_nett : null,
+                    $arrItem->unit_weight,
+                    $poUnit,
+                );
+
+                if ($contribution !== null) {
+                    $arrived += $contribution;
+                }
+            }
+        }
+
+        return round($arrived, 4);
     }
 }

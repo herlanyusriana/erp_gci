@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\IncomingArrivalItem;
 use App\Models\Part;
 use App\Models\PartSubstitute;
+use App\Models\PurchaseOrder;
 use App\Models\Supplier;
 use App\Models\User;
 use App\Services\ReceiveMaterialService;
@@ -115,9 +116,9 @@ class UomCatalogTest extends TestCase
 
         $response->assertSessionHasNoErrors();
 
-        $this->assertDatabaseHas('incoming_arrival_items', [
+        $this->assertDatabaseHas('purchase_order_items', [
             'part_id' => $part->id,
-            'unit_goods' => 'COIL',
+            'unit' => 'COIL',
         ]);
     }
 
@@ -154,12 +155,29 @@ class UomCatalogTest extends TestCase
                 'size' => 'STD',
                 'qty_goods' => 100,
                 'unit_goods' => 'EA',
-                'weight_nett' => 5,
                 'price' => 10,
             ]],
         ])->assertSessionHasNoErrors();
 
-        $arrivalItem = IncomingArrivalItem::where('part_id', $part->id)->latest('id')->firstOrFail();
+        $po = PurchaseOrder::where('po_no', 'LPO-EA-TO-PCS-1')->firstOrFail();
+
+        $this->post(route('incoming-arrivals.store'), [
+            'is_local' => true,
+            'purchase_order_id' => $po->id,
+            'supplier_id' => $supplier->id,
+            'invoice_date' => now()->toDateString(),
+            'items' => [[
+                'part_id' => $part->id,
+                'qty_goods' => 100,
+                'unit_goods' => 'EA',
+                'weight_nett' => 5,
+            ]],
+        ])->assertSessionHasNoErrors();
+
+        $arrivalItem = IncomingArrivalItem::whereHas('arrival', fn ($q) => $q->where('purchase_order_id', $po->id))
+            ->where('part_id', $part->id)
+            ->latest('id')
+            ->firstOrFail();
         $arrivalItem->arrival()->update(['iqc_status' => 'passed']);
 
         $this->post(route('receive.store', $arrivalItem), [

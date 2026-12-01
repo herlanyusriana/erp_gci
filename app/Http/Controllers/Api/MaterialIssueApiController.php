@@ -60,7 +60,7 @@ class MaterialIssueApiController extends Controller
         $waiting = $this->schedule->waitingForPlan($today);
 
         $page = WorkOrder::query()
-            ->with(['part:id,part_number,part_name,model'])
+            ->with(['part:id,part_number,part_name,model,uom_id', 'part.uom:id,code'])
             ->joinSub($this->schedule->scheduledQuantities($today), 'schedule', 'schedule.work_order_id', '=', 'work_orders.id')
             ->leftJoinSub($this->schedule->issuedQuantities(), 'issued', 'issued.work_order_id', '=', 'work_orders.id')
             ->whereIn('work_orders.status', ['planned', 'in_progress'])
@@ -108,6 +108,7 @@ class MaterialIssueApiController extends Controller
                     'wo_no' => $wo->wo_no,
                     'status' => $wo->status,
                     'qty' => (float) $wo->qty,
+                    'uom' => $wo->part?->uom?->code ?? 'PCS',
                     'planned_date' => $wo->planned_date?->toDateString(),
                     'plan_date' => $wo->schedule_plan_date,
                     'planned_qty' => $planned,
@@ -131,9 +132,12 @@ class MaterialIssueApiController extends Controller
                 'waiting_work_orders' => $waiting->map(fn (WorkOrder $wo) => [
                     'id' => $wo->id,
                     'wo_no' => $wo->wo_no,
+                    'qty' => (float) $wo->qty,
+                    'status' => $wo->status,
                     'part' => $wo->part ? [
                         'part_number' => $wo->part->part_number,
                         'part_name' => $wo->part->part_name,
+                        'model' => $wo->part->model,
                     ] : null,
                 ])->values()->all(),
             ],
@@ -170,6 +174,7 @@ class MaterialIssueApiController extends Controller
                         'id' => $workOrder->part->id,
                         'part_number' => $workOrder->part->part_number,
                         'part_name' => $workOrder->part->part_name,
+                        'model' => $workOrder->part->model,
                     ] : null,
                 ],
                 'items' => $items,
@@ -540,6 +545,8 @@ class MaterialIssueApiController extends Controller
             ], 422);
         }
 
+        $workOrder->load(['part:id,part_number,part_name,model,uom_id', 'part.uom:id,code']);
+
         // Status label per part hasil: dipakai APK untuk menandai WIP yang
         // labelnya belum diantar ke mesin (peringatan, bukan blokir).
         $labelStatus = $workOrder->results()
@@ -581,6 +588,7 @@ class MaterialIssueApiController extends Controller
                     'target_qty' => (float) $workOrder->qty,
                     'produced_qty' => (float) ($done->good ?? 0),
                     'reject_qty' => (float) ($done->reject ?? 0),
+                    'uom' => $first->parent_uom ?: ($workOrder->part?->uom?->code ?? 'PCS'),
                     'label_delivered' => $labelStatus->has($parentId)
                         ? (bool) $labelStatus[$parentId]
                         : null,
@@ -596,7 +604,14 @@ class MaterialIssueApiController extends Controller
                     'id' => $workOrder->id,
                     'wo_no' => $workOrder->wo_no,
                     'qty' => (float) $workOrder->qty,
+                    'uom' => $workOrder->part?->uom?->code ?? 'PCS',
                     'status' => $workOrder->status,
+                    'part' => $workOrder->part ? [
+                        'id' => $workOrder->part->id,
+                        'part_number' => $workOrder->part->part_number,
+                        'part_name' => $workOrder->part->part_name,
+                        'model' => $workOrder->part->model,
+                    ] : null,
                 ],
                 'steps' => $steps,
             ],
@@ -678,7 +693,7 @@ class MaterialIssueApiController extends Controller
             ->min('sequence') ?? 0;
 
         $nextStep = $workOrder->items()
-            ->with(['parentPart:id,part_number,part_name', 'process:id,process_name', 'machine:id,machine_name'])
+            ->with(['parentPart:id,part_number,part_name,model', 'process:id,process_name', 'machine:id,machine_name'])
             ->where('sequence', '>', $currentSeq)
             ->whereNotNull('parent_part_id')
             ->orderBy('sequence')
@@ -697,6 +712,7 @@ class MaterialIssueApiController extends Controller
                     'parent_part_id' => (int) $nextStep->parent_part_id,
                     'part_number' => $nextStep->parentPart?->part_number,
                     'part_name' => $nextStep->parentPart?->part_name,
+                    'model' => $nextStep->parentPart?->model,
                     'process' => $nextStep->process?->process_name,
                     'machine' => $nextStep->machine?->machine_name,
                     'sequence' => (int) $nextStep->sequence,
@@ -759,6 +775,8 @@ class MaterialIssueApiController extends Controller
             (int) $request->user()->id,
         );
 
+        $wo->loadMissing('part:id,part_number,part_name,model');
+
         return response()->json([
             'ok' => true,
             'message' => count($shortages) > 0
@@ -767,8 +785,14 @@ class MaterialIssueApiController extends Controller
             'data' => [
                 'issue_no' => $issue->issue_no,
                 'work_order_id' => $wo->id,
+                'wo_no' => $wo->wo_no,
                 'status' => $wo->status,
                 'operator_name' => $issue->operator_name,
+                'part' => $wo->part ? [
+                    'part_number' => $wo->part->part_number,
+                    'part_name' => $wo->part->part_name,
+                    'model' => $wo->part->model,
+                ] : null,
                 'shortages' => $shortages,
             ],
         ]);

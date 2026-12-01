@@ -738,9 +738,27 @@ class DeliveryService
             'picking_no' => $delivery->pickingList?->picking_no,
             'status' => (string) $delivery->status,
             'qc_status' => (string) $delivery->qc_status,
+            'qc_notes' => $delivery->qc_notes,
             'customer_name' => $delivery->customer?->customer_name,
             'truck_no' => $delivery->truck_no,
             'driver_name' => $delivery->driver_name,
+            'scanned_tag_list' => $delivery->scans()
+                ->where('scan_type', DeliveryScan::TYPE_TAG)
+                ->with(['partStock:id,part_id,tag,qty_unit', 'partStock.part:id,part_number,part_name,model'])
+                ->orderBy('id')
+                ->get()
+                ->map(fn (DeliveryScan $scan): array => [
+                    'id' => (int) $scan->id,
+                    'tag' => (string) ($scan->partStock?->tag ?: $scan->code),
+                    'part_id' => $scan->partStock?->part_id !== null ? (int) $scan->partStock->part_id : null,
+                    'part_number' => $scan->partStock?->part?->part_number,
+                    'part_name' => $scan->partStock?->part?->part_name,
+                    'model' => $scan->partStock?->part?->model,
+                    'qty' => round((float) $scan->qty, 4),
+                    'uom' => $scan->partStock?->qty_unit,
+                    'scanned_at' => $scan->created_at?->toIso8601String(),
+                ])
+                ->all(),
             'trolleys' => $delivery->scans()
                 ->where('scan_type', DeliveryScan::TYPE_TROLLEY)
                 ->orderBy('id')

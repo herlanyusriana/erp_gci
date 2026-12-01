@@ -904,6 +904,7 @@ class WoService
                             $shortages[] = [
                                 'child_part_name' => $it->child_part_name,
                                 'child_part_no' => $it->childPart?->part_number ?? '',
+                                'model' => $it->childPart?->model,
                                 'uom' => UomCatalog::normalize((string) $it->uom_rm),
                                 'required' => round($required, 4),
                                 'available' => round($taken, 4),

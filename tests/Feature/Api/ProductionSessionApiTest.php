@@ -350,4 +350,55 @@ class ProductionSessionApiTest extends TestCase
         $this->assertFalse($data['periods'][2]['can_report']);
         $this->assertTrue($data['periods'][2]['in_progress']);
     }
+
+    public function test_periods_include_reported_good_ng_totals_and_downtime_part_metadata(): void
+    {
+        // 10:00 WIB -> periode 07:30 - 08:30 & 08:30 - 09:30 sudah selesai.
+        $this->travelTo(Carbon::parse('2026-01-15 03:00:00', 'UTC'));
+
+        ProductionResult::create([
+            'work_order_id' => $this->wo->id,
+            'machine_id' => $this->machine->id,
+            'parent_part_id' => $this->parentPart->id,
+            'operator_name' => 'Andi',
+            'shift' => '1',
+            'result_date' => '2026-01-15',
+            'period_start' => '07:30',
+            'period_end' => '08:30',
+            'qty_good' => 350,
+            'qty_reject' => 12,
+        ]);
+
+        $this->postJson("/api/machines/{$this->machine->id}/downtimes", [
+            'shift' => '1',
+            'work_order_id' => $this->wo->id,
+            'part_id' => $this->parentPart->id,
+            'category' => 'qdc',
+            'start_time' => '08:00',
+            'end_time' => '08:20',
+            'operator_name' => 'Andi',
+        ])->assertOk();
+
+        $data = $this->getJson("/api/machines/{$this->machine->id}/production-session")
+            ->assertOk()
+            ->json('data');
+
+        $this->assertEquals(350.0, (float) $data['periods'][0]['reported_good']);
+        $this->assertEquals(12.0, (float) $data['periods'][0]['reported_reject']);
+        $this->assertSame(1, $data['periods'][0]['report_count']);
+        $this->assertNotEmpty($data['periods'][0]['by_part']);
+        $this->assertEquals(350.0, (float) $data['periods'][0]['by_part'][0]['good']);
+        $this->assertEquals(12.0, (float) $data['periods'][0]['by_part'][0]['reject']);
+
+        $this->assertEquals(0.0, (float) $data['periods'][1]['reported_good']);
+        $this->assertEquals(0.0, (float) $data['periods'][1]['reported_reject']);
+        $this->assertSame(0, $data['periods'][1]['report_count']);
+
+        $this->assertEquals(12.0, (float) $data['parts'][0]['reject_qty']);
+        $this->assertArrayHasKey('process', $data['parts'][0]);
+
+        $this->assertSame($this->wo->wo_no, $data['downtimes'][0]['wo_no']);
+        $this->assertSame($this->parentPart->part_number, $data['downtimes'][0]['part_number']);
+        $this->assertSame($this->parentPart->model, $data['downtimes'][0]['model']);
+    }
 }

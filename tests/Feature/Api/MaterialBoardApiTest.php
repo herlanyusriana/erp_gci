@@ -635,4 +635,19 @@ class MaterialBoardApiTest extends TestCase
             ->assertStatus(422)
             ->assertJsonValidationErrors('date');
     }
+
+    public function test_board_waiting_work_orders_include_qty_status_and_model(): void
+    {
+        $this->actingAsApi();
+        $wo = $this->createWorkOrder(75);
+        $wo->update(['status' => 'in_progress']);
+
+        $data = $this->getJson('/api/material-board')->assertOk()->json('data');
+        $waiting = collect($data['waiting_work_orders'])->firstWhere('id', $wo->id);
+
+        $this->assertNotNull($waiting);
+        $this->assertEquals(75.0, (float) $waiting['qty']);
+        $this->assertSame('in_progress', $waiting['status']);
+        $this->assertArrayHasKey('model', $waiting['part']);
+    }
 }

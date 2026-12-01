@@ -41,9 +41,12 @@ class MaterialBoardApiController extends Controller
                 'waiting_work_orders' => $waiting->map(fn (WorkOrder $wo) => [
                     'id' => $wo->id,
                     'wo_no' => $wo->wo_no,
+                    'qty' => (float) $wo->qty,
+                    'status' => $wo->status,
                     'part' => $wo->part ? [
                         'part_number' => $wo->part->part_number,
                         'part_name' => $wo->part->part_name,
+                        'model' => $wo->part->model,
                     ] : null,
                 ])->values()->all(),
             ],

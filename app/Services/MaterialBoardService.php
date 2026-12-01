@@ -119,7 +119,7 @@ class MaterialBoardService
         $stock = $this->stockTags->forParts($substituteIds, $uom);
         $substituteParts = Part::query()
             ->whereIn('id', $substituteIds)
-            ->get(['id', 'part_number', 'part_name', 'size'])
+            ->get(['id', 'part_number', 'part_name', 'model', 'size'])
             ->keyBy('id');
 
         $substitutes = collect($substituteIds)->map(function (int $id) use ($stock, $substituteParts, $uom) {
@@ -129,6 +129,7 @@ class MaterialBoardService
                 'part_id' => $id,
                 'part_number' => $substituteParts[$id]->part_number ?? null,
                 'part_name' => $substituteParts[$id]->part_name ?? null,
+                'model' => $substituteParts[$id]->model ?? null,
                 'size' => $substituteParts[$id]->size ?? null,
                 'uom' => $uom,
                 'stock_qty' => $stats['stock_qty'],

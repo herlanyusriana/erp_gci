@@ -322,7 +322,14 @@ class ProductionReceiptService
             ->where('machine_id', $machineId)
             ->where('received_at', '>=', $start)
             ->where('received_at', '<', $end)
-            ->with(['part:id,part_number,part_name,model,size', 'receiver:id,name'])
+            ->with([
+                'part:id,part_number,part_name,model,size',
+                'receiver:id,name',
+                'machine:id,machine_code,machine_name',
+                'workOrder:id,wo_no',
+                'materialIssueItem:id,material_issue_id,invoice,supplier',
+                'materialIssueItem.materialIssue:id,issue_no',
+            ])
             ->orderByDesc('received_at')
             ->get()
             ->all();

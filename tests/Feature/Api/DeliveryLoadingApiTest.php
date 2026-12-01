@@ -221,6 +221,10 @@ class DeliveryLoadingApiTest extends TestCase
             ->assertJsonPath('data.part_progress.0.covered', true)
             ->assertJsonPath('data.items.1.scanned', true)
             ->assertJsonPath('data.covered_parts', 1)
-            ->assertJsonPath('data.loading_complete', true);
+            ->assertJsonPath('data.loading_complete', true)
+            ->assertJsonPath('data.qc_notes', null)
+            ->assertJsonCount(2, 'data.scanned_tag_list')
+            ->assertJsonPath('data.scanned_tag_list.0.part_number', $this->fg->part_number)
+            ->assertJsonPath('data.scanned_tag_list.0.model', $this->fg->model);
     }
 }

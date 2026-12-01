@@ -47,7 +47,15 @@ class MaterialIssueBundleService
         }
 
         $candidates = PartStock::query()
-            ->with(['receive:id,invoice_no,arrival_item_id,bundle_count,bundle_qty,bundle_unit,packing_count,packing_type,packing_qty', 'receive.packings', 'receive.arrivalItem:id,arrival_id,part_id,material_group,size,unit_goods'])
+            ->with([
+                'part:id,part_number,part_name,model',
+                'receive:id,invoice_no,arrival_item_id,bundle_count,bundle_qty,bundle_unit,packing_count,packing_type,packing_qty',
+                'receive.packings',
+                'receive.arrivalItem:id,arrival_id,part_id,material_group,size,unit_goods',
+                'receive.arrivalItem.part:id,part_number,part_name,model',
+                'receive.arrivalItem.arrival:id,supplier_id',
+                'receive.arrivalItem.arrival.supplier:id,supplier_name',
+            ])
             ->whereRaw('LOWER(COALESCE(tag, \'\')) = ?', [mb_strtolower(trim($tag))])
             ->where('qty', '>', 0)
             ->whereIn('part_id', $this->allowedPartIds($item))
@@ -80,7 +88,15 @@ class MaterialIssueBundleService
         }
 
         $stock = PartStock::query()
-            ->with(['receive:id,invoice_no,arrival_item_id,bundle_count,bundle_qty,bundle_unit,packing_count,packing_type,packing_qty', 'receive.packings', 'receive.arrivalItem:id,arrival_id,part_id,material_group,size,unit_goods'])
+            ->with([
+                'part:id,part_number,part_name,model',
+                'receive:id,invoice_no,arrival_item_id,bundle_count,bundle_qty,bundle_unit,packing_count,packing_type,packing_qty',
+                'receive.packings',
+                'receive.arrivalItem:id,arrival_id,part_id,material_group,size,unit_goods',
+                'receive.arrivalItem.part:id,part_number,part_name,model',
+                'receive.arrivalItem.arrival:id,supplier_id',
+                'receive.arrivalItem.arrival.supplier:id,supplier_name',
+            ])
             ->whereKey($partStockId)
             ->where('qty', '>', 0)
             ->first();
@@ -518,17 +534,21 @@ class MaterialIssueBundleService
             $bundleCount,
         );
 
+        $part = $stock->part ?? $arrivalItem?->part;
+
         return [
             'tag' => $stock->tag,
             'part_stock_id' => (int) $stock->id,
             'part_id' => (int) $stock->part_id,
-            'part_number' => $arrivalItem?->part?->part_number,
-            'part_name' => $arrivalItem?->part?->part_name,
+            'part_number' => $part?->part_number,
+            'part_name' => $part?->part_name,
+            'model' => $part?->model,
             // Nama material yang ditampilkan ke operator: kelompok material impor,
             // jatuh ke nama part bila tidak diisi.
-            'material_group' => $arrivalItem?->material_group ?: $arrivalItem?->display_part_name,
+            'material_group' => $arrivalItem?->material_group ?: ($arrivalItem?->display_part_name ?: $part?->part_name),
             'size' => $arrivalItem?->size,
             'invoice_no' => $receive?->invoice_no,
+            'supplier' => $arrivalItem?->arrival?->supplier?->supplier_name,
             'uom' => $uom,
             'total_qty' => round($totalQty, 4),
             'bundle_unit' => $itemPackingUnit,

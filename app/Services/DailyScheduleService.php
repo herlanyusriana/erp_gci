@@ -65,10 +65,10 @@ class DailyScheduleService
     public function waitingForPlan(string $date): Collection
     {
         return WorkOrder::query()
-            ->with(['part:id,part_number,part_name'])
+            ->with(['part:id,part_number,part_name,model'])
             ->where('work_orders.status', 'in_progress')
             ->whereNotIn('work_orders.id', $this->scheduledQuantities($date)->select('work_order_id'))
             ->orderBy('work_orders.wo_no')
-            ->get(['work_orders.id', 'work_orders.wo_no', 'work_orders.part_id']);
+            ->get(['work_orders.id', 'work_orders.wo_no', 'work_orders.part_id', 'work_orders.qty', 'work_orders.status']);
     }
 }

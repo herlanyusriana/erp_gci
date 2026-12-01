@@ -57,7 +57,10 @@ class PartStockTagService
             ->values();
 
         $bookedByStock = $this->stockService->bookedQtyByStock($stocks->pluck('id'));
-        $partNumbers = Part::query()->whereIn('id', $partIds)->pluck('part_number', 'id');
+        $partsById = Part::query()
+            ->whereIn('id', $partIds)
+            ->get(['id', 'part_number', 'part_name', 'model'])
+            ->keyBy('id');
 
         foreach ($stocks as $stock) {
             if ($uom !== null && ! UomCatalog::areEquivalent((string) $stock->qty_unit, $uom)) {
@@ -65,6 +68,7 @@ class PartStockTagService
             }
 
             $partId = (int) $stock->part_id;
+            $part = $partsById[$partId] ?? null;
             $booked = (float) ($bookedByStock[$stock->id] ?? 0);
             $available = max(0.0, (float) $stock->qty - $booked);
 
@@ -79,7 +83,9 @@ class PartStockTagService
                 'part_stock_id' => (int) $stock->id,
                 'tag' => $stock->tag,
                 'part_id' => $partId,
-                'part_number' => $partNumbers[$partId] ?? null,
+                'part_number' => $part?->part_number,
+                'part_name' => $part?->part_name,
+                'model' => $part?->model,
                 'qty' => round($available, 4),
                 'stock_qty' => (float) $stock->qty,
                 'booked' => $booked,

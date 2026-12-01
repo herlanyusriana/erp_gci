@@ -507,5 +507,18 @@ class ProductionReceiptApiTest extends TestCase
             'tag' => 'TAG-ASSY2-ONLY',
             'machine_id' => $assy1->id,
         ])->assertOk();
+
+        $list = $this->getJson('/api/receipts?machine_id='.$assy1->id)
+            ->assertOk()
+            ->json('data');
+
+        $this->assertNotEmpty($list);
+        $this->assertSame('TAG-ASSY2-ONLY', $list[0]['tag']);
+        $this->assertArrayHasKey('qty', $list[0]);
+        $this->assertArrayHasKey('remaining_qty', $list[0]);
+        $this->assertArrayHasKey('uom', $list[0]);
+        $this->assertArrayHasKey('wo_no', $list[0]);
+        $this->assertArrayHasKey('issue_no', $list[0]);
+        $this->assertSame($assy1->id, $list[0]['machine']['id']);
     }
 }

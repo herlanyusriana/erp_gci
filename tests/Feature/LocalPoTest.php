@@ -85,12 +85,73 @@ class LocalPoTest extends TestCase
             ->assertSessionHasErrors('po_no');
     }
 
-    public function test_local_po_requires_item_net_weight(): void
+    public function test_local_po_stores_without_invoice_packing_or_net_weight(): void
     {
-        $payload = $this->payload();
-        unset($payload['items'][0]['weight_nett']);
+        $payload = [
+            'po_no' => 'LPO-MINIMAL-001',
+            'po_date' => now()->toDateString(),
+            'supplier_id' => $this->localSupplier()->id,
+            'currency' => 'IDR',
+            'items' => [[
+                'part_id' => Part::where('part_number', 'CBKG07256C')->value('id'),
+                'size' => 'L',
+                'qty_goods' => 100,
+                'unit_goods' => 'BAG',
+                'price' => 1000,
+            ]],
+        ];
 
-        $this->post(route('local-pos.store'), $payload)->assertSessionHasErrors('items.0.weight_nett');
+        $this->post(route('local-pos.store'), $payload)
+            ->assertSessionHasNoErrors()
+            ->assertRedirect();
+
+        $arrival = IncomingArrival::where('po_no', 'LPO-MINIMAL-001')->firstOrFail();
+        $this->assertNull($arrival->invoice_no);
+
+        $item = $arrival->items()->firstOrFail();
+        $this->assertEqualsWithDelta(100, (float) $item->qty_goods, 0.01);
+        $this->assertEqualsWithDelta(0, (float) $item->qty_bundle, 0.01);
+        $this->assertNull($item->unit_bundle);
+        $this->assertEqualsWithDelta(0, (float) $item->weight_nett, 0.01);
+    }
+
+    public function test_local_po_kgm_defaults_weight_nett_from_qty_and_can_be_received(): void
+    {
+        $payload = [
+            'po_no' => 'LPO-KGM-001',
+            'po_date' => now()->toDateString(),
+            'supplier_id' => $this->localSupplier()->id,
+            'currency' => 'IDR',
+            'items' => [[
+                'part_id' => Part::where('part_number', 'CBKG07256C')->value('id'),
+                'size' => 'L',
+                'qty_goods' => 500,
+                'unit_goods' => 'KGM',
+                'price' => 2000,
+            ]],
+        ];
+
+        $this->post(route('local-pos.store'), $payload)
+            ->assertSessionHasNoErrors()
+            ->assertRedirect();
+
+        $item = IncomingArrival::where('po_no', 'LPO-KGM-001')->firstOrFail()->items()->firstOrFail();
+        $this->assertEqualsWithDelta(500, (float) $item->weight_nett, 0.01);
+
+        $this->post(route('receive.store', $item), [
+            'receive_date' => now()->toDateString(),
+            'truck_no' => 'B 9001 GCI',
+            'tags' => [[
+                'tag' => 'T-LOCAL-KGM-001',
+                'qty' => 500,
+                'qty_unit' => 'KGM',
+                'net_weight' => 500,
+            ]],
+        ])->assertSessionHasNoErrors()->assertRedirect();
+
+        $stock = PartStock::where('tag', 'T-LOCAL-KGM-001')->firstOrFail();
+        $this->assertSame('KGM', $stock->qty_unit);
+        $this->assertEqualsWithDelta(500.0, (float) $stock->qty, 0.001);
     }
 
     public function test_local_po_stores_without_gross_weight(): void
@@ -109,23 +170,36 @@ class LocalPoTest extends TestCase
         $this->assertEqualsWithDelta(2500, (float) $item->weight_nett, 0.01);
     }
 
-    public function test_local_po_edit_keeps_the_stored_gross_weight(): void
+    public function test_local_po_edit_keeps_stored_invoice_packing_and_weights(): void
     {
         $this->post(route('local-pos.store'), $this->payload())->assertRedirect();
 
         $arrival = IncomingArrival::where('po_no', 'LPO-TEST-001')->firstOrFail();
         $item = $arrival->items()->firstOrFail();
+        $this->assertSame('INV-LOCAL-001', $arrival->invoice_no);
         $this->assertEqualsWithDelta(2600, (float) $item->weight_gross, 0.01);
 
-        // Form sudah tidak mengirim gross weight; edit tidak boleh menghapusnya
-        // karena kolom itu masih dicetak di invoice & export.
+        // Form sudah tidak mengirim invoice_no, packing qty/type, net/gross weight;
+        // edit tidak boleh menghapus nilai historis yang sudah tersimpan.
         $payload = $this->payload();
+        unset(
+            $payload['invoice_no'],
+            $payload['items'][0]['qty_bundle'],
+            $payload['items'][0]['unit_bundle'],
+            $payload['items'][0]['weight_nett'],
+            $payload['items'][0]['weight_gross'],
+        );
         $payload['items'][0]['id'] = $item->id;
-        unset($payload['items'][0]['weight_gross']);
 
         $this->put(route('local-pos.update', $arrival), $payload)->assertRedirect();
 
-        $this->assertEqualsWithDelta(2600, (float) $item->fresh()->weight_gross, 0.01);
+        $arrival->refresh();
+        $item->refresh();
+        $this->assertSame('INV-LOCAL-001', $arrival->invoice_no);
+        $this->assertEqualsWithDelta(100, (float) $item->qty_bundle, 0.01);
+        $this->assertSame('BAG', $item->unit_bundle);
+        $this->assertEqualsWithDelta(2500, (float) $item->weight_nett, 0.01);
+        $this->assertEqualsWithDelta(2600, (float) $item->weight_gross, 0.01);
     }
 
     public function test_local_po_rejects_part_not_mapped_to_supplier(): void
@@ -215,16 +289,16 @@ class LocalPoTest extends TestCase
         $payload = $this->payload([
             'po_no' => 'LPO-UID-001',
             'items' => [
-                ['uid' => 4, 'part_id' => $mapped, 'size' => 'L', 'qty_goods' => 10, 'unit_goods' => 'BAG', 'weight_nett' => 100],
-                ['uid' => 21, 'part_id' => $mapped, 'size' => 'L', 'qty_goods' => 10, 'unit_goods' => 'BAG'],
+                ['uid' => 4, 'part_id' => $mapped, 'size' => 'L', 'qty_goods' => 10, 'unit_goods' => 'BAG'],
+                ['uid' => 21, 'part_id' => $mapped, 'size' => 'L', 'unit_goods' => 'BAG'],
             ],
         ]);
 
-        // Baris uid 21 tanpa net weight → error ber-key uid (21), bukan index 1.
+        // Baris uid 21 tanpa qty → error ber-key uid (21), bukan index 1.
         $this->post(route('local-pos.store'), $payload)
-            ->assertSessionHasErrors('items.21.weight_nett')
-            ->assertSessionDoesntHaveErrors('items.1.weight_nett')
-            ->assertSessionDoesntHaveErrors('items.4.weight_nett');
+            ->assertSessionHasErrors('items.21.qty_goods')
+            ->assertSessionDoesntHaveErrors('items.1.qty_goods')
+            ->assertSessionDoesntHaveErrors('items.4.qty_goods');
 
         $this->assertDatabaseMissing('incoming_arrivals', ['po_no' => 'LPO-UID-001']);
     }

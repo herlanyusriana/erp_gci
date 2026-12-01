@@ -58,9 +58,9 @@ const receiveRows = computed<ReceiveRow[]>(() =>
         </div>
 
         <div class="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <div class="rounded-xl border border-borderline bg-surface p-4">
+            <div v-if="arrival.invoice_no" class="rounded-xl border border-borderline bg-surface p-4">
                 <div class="text-xs font-semibold uppercase tracking-wide text-ink-secondary">{{ t('incoming.invoiceNo') }}</div>
-                <div class="mt-1 text-ink-primary">{{ arrival.invoice_no ?? '—' }}</div>
+                <div class="mt-1 text-ink-primary">{{ arrival.invoice_no }}</div>
             </div>
             <div class="rounded-xl border border-borderline bg-surface p-4">
                 <div class="text-xs font-semibold uppercase tracking-wide text-ink-secondary">{{ t('incoming.poDate') }}</div>

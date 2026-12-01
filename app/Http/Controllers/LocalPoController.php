@@ -109,11 +109,11 @@ class LocalPoController extends Controller
             'items.*.uid' => RowErrorKeys::rules(),
             'items.*.part_id' => ['required', 'exists:parts,id', PartTypeRule::notFg(), Rule::exists('part_substitutes', 'substitute_part_id')->where(fn ($q) => $q->where('supplier_id', (int) $request->input('supplier_id'))->where('is_active', true))],
             'items.*.size' => ['nullable', 'string', 'max:100'],
-            'items.*.qty_goods' => ['required', 'numeric', 'min:0'],
+            'items.*.qty_goods' => ['required', 'numeric', 'min:0.0001'],
             'items.*.unit_goods' => ['required', 'string', 'max:20', new UomCode],
             'items.*.qty_bundle' => ['nullable', 'numeric', 'min:0'],
             'items.*.unit_bundle' => ['nullable', 'string', 'max:20', Rule::in(UomCatalog::packingUnits())],
-            'items.*.weight_nett' => ['required', 'numeric', 'min:0.0001'],
+            'items.*.weight_nett' => ['nullable', 'numeric', 'min:0'],
             'items.*.weight_gross' => ['nullable', 'numeric', 'min:0'],
             'items.*.price' => ['nullable', 'numeric', 'min:0'],
             'items.*.notes' => ['nullable', 'string'],
@@ -141,6 +141,10 @@ class LocalPoController extends Controller
 
             foreach ($validated['items'] as $item) {
                 $qtyGoods = (float) $item['qty_goods'];
+                $unitGoods = UomCatalog::normalize((string) $item['unit_goods']);
+                $weightNett = array_key_exists('weight_nett', $item) && $item['weight_nett'] !== null
+                    ? (float) $item['weight_nett']
+                    : (UomCatalog::isWeight($unitGoods) ? $qtyGoods : 0.0);
                 $price = (float) ($item['price'] ?? 0);
 
                 $arrival->items()->create([
@@ -149,10 +153,10 @@ class LocalPoController extends Controller
                     // bila supplier + part belum punya size.
                     'size' => $this->resolveSize((int) $validated['supplier_id'], (int) $item['part_id'], $item['size'] ?? null),
                     'qty_goods' => $qtyGoods,
-                    'unit_goods' => UomCatalog::normalize((string) $item['unit_goods']),
+                    'unit_goods' => $unitGoods,
                     'qty_bundle' => (float) ($item['qty_bundle'] ?? 0),
-                    'unit_bundle' => UomCatalog::normalize((string) ($item['unit_bundle'] ?? '')) ?? UomCatalog::PALLET,
-                    'weight_nett' => (float) $item['weight_nett'],
+                    'unit_bundle' => UomCatalog::normalize((string) ($item['unit_bundle'] ?? '')),
+                    'weight_nett' => $weightNett,
                     'unit_weight' => UomCatalog::WEIGHT,
                     'weight_gross' => (float) ($item['weight_gross'] ?? 0),
                     'price' => $price,
@@ -257,8 +261,11 @@ class LocalPoController extends Controller
         $arrival = $this->findLocalOrFail($localPo);
         Gate::authorize('update', $arrival);
 
+        $hasInvoiceNo = $request->has('invoice_no');
         $request->merge(['po_no' => strtoupper(trim((string) $request->input('po_no', '')))]);
-        $request->merge(['invoice_no' => strtoupper(trim((string) $request->input('invoice_no', ''))) ?: null]);
+        if ($hasInvoiceNo) {
+            $request->merge(['invoice_no' => strtoupper(trim((string) $request->input('invoice_no', ''))) ?: null]);
+        }
 
         $validated = $this->validateOrRemap($request, [
             'po_no' => ['required', 'string', 'max:255', Rule::unique('incoming_arrivals', 'po_no')->ignore($arrival->id)],
@@ -272,11 +279,11 @@ class LocalPoController extends Controller
             'items.*.uid' => RowErrorKeys::rules(),
             'items.*.part_id' => ['required', 'exists:parts,id', PartTypeRule::notFg(), Rule::exists('part_substitutes', 'substitute_part_id')->where(fn ($q) => $q->where('supplier_id', (int) $request->input('supplier_id'))->where('is_active', true))],
             'items.*.size' => ['nullable', 'string', 'max:100'],
-            'items.*.qty_goods' => ['required', 'numeric', 'min:0'],
+            'items.*.qty_goods' => ['required', 'numeric', 'min:0.0001'],
             'items.*.unit_goods' => ['required', 'string', 'max:20', new UomCode],
             'items.*.qty_bundle' => ['nullable', 'numeric', 'min:0'],
             'items.*.unit_bundle' => ['nullable', 'string', 'max:20', Rule::in(UomCatalog::packingUnits())],
-            'items.*.weight_nett' => ['required', 'numeric', 'min:0.0001'],
+            'items.*.weight_nett' => ['nullable', 'numeric', 'min:0'],
             'items.*.weight_gross' => ['nullable', 'numeric', 'min:0'],
             'items.*.price' => ['nullable', 'numeric', 'min:0'],
             'items.*.notes' => ['nullable', 'string'],
@@ -288,15 +295,18 @@ class LocalPoController extends Controller
             ]);
         }
 
-        $blocked = DB::transaction(function () use ($arrival, $validated) {
-            $arrival->update([
+        $blocked = DB::transaction(function () use ($arrival, $validated, $hasInvoiceNo) {
+            $headerData = [
                 'po_no' => $validated['po_no'],
-                'invoice_no' => $validated['invoice_no'] ?? null,
                 'invoice_date' => $validated['po_date'],
                 'supplier_id' => $validated['supplier_id'],
                 'currency' => strtoupper($validated['currency'] ?? 'IDR'),
                 'notes' => $validated['notes'] ?? null,
-            ]);
+            ];
+            if ($hasInvoiceNo) {
+                $headerData['invoice_no'] = $validated['invoice_no'] ?? null;
+            }
+            $arrival->update($headerData);
 
             $inputIds = collect($validated['items'])
                 ->pluck('id')->filter()->map(fn ($id) => (int) $id)->all();
@@ -311,24 +321,42 @@ class LocalPoController extends Controller
 
             foreach ($validated['items'] as $itemData) {
                 $qtyGoods = (float) $itemData['qty_goods'];
+                $unitGoods = UomCatalog::normalize((string) $itemData['unit_goods']);
                 $price = (float) ($itemData['price'] ?? 0);
 
                 $data = [
                     'part_id' => (int) $itemData['part_id'],
                     'size' => $this->resolveSize((int) $validated['supplier_id'], (int) $itemData['part_id'], $itemData['size'] ?? null),
                     'qty_goods' => $qtyGoods,
-                    'unit_goods' => UomCatalog::normalize((string) $itemData['unit_goods']),
-                    'qty_bundle' => (float) ($itemData['qty_bundle'] ?? 0),
-                    'unit_bundle' => UomCatalog::normalize((string) ($itemData['unit_bundle'] ?? '')) ?? UomCatalog::PALLET,
-                    'weight_nett' => (float) $itemData['weight_nett'],
+                    'unit_goods' => $unitGoods,
                     'unit_weight' => UomCatalog::WEIGHT,
                     'price' => $price,
                     'total_price' => $qtyGoods * $price,
                     'notes' => $itemData['notes'] ?? null,
                 ];
 
-                // Gross weight sudah tidak diisi dari form. Jangan timpa nilai
-                // lama saat edit: kolom ini masih dicetak di invoice & export.
+                // Invoice No, Packing Qty, Packing Type, Net Weight, dan Gross Weight sudah tidak diisi
+                // dari form. Jangan timpa nilai lama saat edit jika tidak dikirim di payload.
+                if (array_key_exists('qty_bundle', $itemData)) {
+                    $data['qty_bundle'] = (float) ($itemData['qty_bundle'] ?? 0);
+                } elseif (empty($itemData['id'])) {
+                    $data['qty_bundle'] = 0;
+                }
+
+                if (array_key_exists('unit_bundle', $itemData)) {
+                    $data['unit_bundle'] = UomCatalog::normalize((string) ($itemData['unit_bundle'] ?? ''));
+                } elseif (empty($itemData['id'])) {
+                    $data['unit_bundle'] = null;
+                }
+
+                if (array_key_exists('weight_nett', $itemData) && $itemData['weight_nett'] !== null) {
+                    $data['weight_nett'] = (float) $itemData['weight_nett'];
+                } elseif (UomCatalog::isWeight($unitGoods)) {
+                    $data['weight_nett'] = $qtyGoods;
+                } elseif (empty($itemData['id'])) {
+                    $data['weight_nett'] = 0;
+                }
+
                 if (array_key_exists('weight_gross', $itemData)) {
                     $data['weight_gross'] = (float) $itemData['weight_gross'];
                 } elseif (empty($itemData['id'])) {
@@ -385,7 +413,7 @@ class LocalPoController extends Controller
         $arrival = $this->findLocalOrFail($localPo);
         Gate::authorize('view', $arrival);
 
-        $poNo = preg_replace('/[^A-Za-z0-9_-]/', '_', $arrival->invoice_no ?? 'PO');
+        $poNo = preg_replace('/[^A-Za-z0-9_-]/', '_', $arrival->po_no ?? $arrival->invoice_no ?? 'PO');
 
         return Excel::download(new ArrivalDetailExport($arrival), 'local_po_'.$poNo.'_'.date('Y-m-d').'.xlsx');
     }

@@ -620,8 +620,8 @@ final class WipInventoryService
         }
 
         return $query
-            ->groupBy('woi.machine_id', 'work_order_consumptions.part_id', 'work_order_consumptions.uom')
-            ->selectRaw('woi.machine_id, work_order_consumptions.part_id, work_order_consumptions.uom, SUM(work_order_consumptions.qty) AS qty')
+            ->groupByRaw('COALESCE(pmr.machine_id, pr.machine_id, woi.machine_id), work_order_consumptions.part_id, work_order_consumptions.uom')
+            ->selectRaw('COALESCE(pmr.machine_id, pr.machine_id, woi.machine_id) AS machine_id, work_order_consumptions.part_id, work_order_consumptions.uom, SUM(work_order_consumptions.qty) AS qty')
             ->selectRaw("STRING_AGG(DISTINCT work_order_consumptions.invoice_no, ' | ') AS invoice")
             ->selectRaw("STRING_AGG(DISTINCT work_order_consumptions.supplier_name, ' | ') AS supplier")
             ->get()
@@ -959,13 +959,18 @@ final class WipInventoryService
         return [(int) $machineId, (int) $partId, $uom === '' ? null : $uom];
     }
 
-    /** Basis query konsumsi BOM yang sudah terkait ke mesin item WO. */
+    /** Basis query konsumsi BOM, diatribusikan ke mesin penerima/produksi dengan fallback mesin item WO. */
     private function issuedQuery(?int $machineId = null, ?int $partId = null): Builder
     {
         return DB::table('work_order_consumptions')
             ->join('work_order_items as woi', 'woi.id', '=', 'work_order_consumptions.work_order_item_id')
-            ->whereNotNull('woi.machine_id')
-            ->when($machineId !== null, fn ($q) => $q->where('woi.machine_id', $machineId))
+            ->leftJoin('production_material_receipts as pmr', 'pmr.id', '=', 'work_order_consumptions.production_material_receipt_id')
+            ->leftJoin('production_results as pr', 'pr.id', '=', 'work_order_consumptions.production_result_id')
+            ->whereRaw('COALESCE(pmr.machine_id, pr.machine_id, woi.machine_id) IS NOT NULL')
+            ->when($machineId !== null, fn ($q) => $q->whereRaw(
+                'COALESCE(pmr.machine_id, pr.machine_id, woi.machine_id) = ?',
+                [$machineId],
+            ))
             ->when($partId !== null, fn ($q) => $q->where('work_order_consumptions.part_id', $partId))
             ->whereNull('work_order_consumptions.deleted_at')
             ->whereNull('work_order_consumptions.reversed_by');

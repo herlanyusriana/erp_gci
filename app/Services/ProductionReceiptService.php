@@ -66,8 +66,6 @@ class ProductionReceiptService
             return [];
         }
 
-        $targetGroup = MachineRouting::groupKey($machine, $machine->id);
-
         $items = MaterialIssueItem::query()
             ->where('qty', '>', 0)
             ->whereNotIn('id', ProductionMaterialReceipt::query()->select('material_issue_item_id'))
@@ -113,15 +111,12 @@ class ProductionReceiptService
         }
 
         return $items
-            ->filter(function (MaterialIssueItem $item) use ($targetGroup, $plannedByOrigin, $plannedByWip): bool {
+            ->filter(function (MaterialIssueItem $item) use ($machine, $plannedByOrigin, $plannedByWip): bool {
                 $woItem = $item->workOrderItem;
                 if ($woItem === null) {
                     return false;
                 }
-                if ($woItem->machine_id === null) {
-                    return true;
-                }
-                if (MachineRouting::groupKey($woItem->machine, $woItem->machine_id) === $targetGroup) {
+                if ($woItem->machine_id === null || (int) $woItem->machine_id === (int) $machine->id) {
                     return true;
                 }
 

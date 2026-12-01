@@ -9,6 +9,8 @@ use App\Models\MaterialIssueItem;
 use App\Models\Part;
 use App\Models\PartStock;
 use App\Models\ProductionMaterialReceipt;
+use App\Models\ProductionPlan;
+use App\Models\ProductionPlanItem;
 use App\Models\User;
 use App\Models\WorkOrder;
 use App\Models\WorkOrderItem;
@@ -451,5 +453,59 @@ class ProductionReceiptApiTest extends TestCase
             'id' => $stock->id,
             'qty' => 0,
         ]);
+    }
+
+    public function test_confirm_rejects_same_prefix_machine_not_in_bom_or_plan_with_warning(): void
+    {
+        $assy1 = Machine::create([
+            'machine_code' => 'ASSY_TPL_KUKIL_1',
+            'machine_name' => 'ASSY. TPL KUKIL 1',
+            'is_active' => true,
+        ]);
+        $assy2 = Machine::create([
+            'machine_code' => 'ASSY_TPL_KUKIL_2',
+            'machine_name' => 'ASSY. TPL KUKIL 2',
+            'is_active' => true,
+        ]);
+
+        $fg = Part::where('part_number', 'AAN30056405')->firstOrFail();
+        $item = $this->seedReceiptFixture('TAG-ASSY2-ONLY', $fg);
+        $item->workOrderItem->update(['machine_id' => $assy2->id]);
+
+        // Pending mesin 1 tidak boleh memunculkan bon milik mesin 2 walaupun sama-sama prefix ASS.
+        $this->getJson('/api/receipts/pending?machine_id='.$assy1->id)
+            ->assertOk()
+            ->assertJsonMissing(['material_issue_item_id' => $item->id]);
+
+        $this->getJson('/api/receipts/pending?machine_id='.$assy2->id)
+            ->assertOk()
+            ->assertJsonFragment(['material_issue_item_id' => $item->id]);
+
+        // Scan confirm ke ASSY 1 wajib ditolak dengan pesan warning menyebut mesin BOM/Plan vs mesin scan.
+        $res = $this->postJson('/api/receipts/confirm', [
+            'tag' => 'TAG-ASSY2-ONLY',
+            'machine_id' => $assy1->id,
+        ])->assertStatus(422);
+
+        $msg = (string) collect($res->json('errors.machine_id'))->first();
+        $this->assertStringContainsString('ASSY. TPL KUKIL 1', $msg);
+        $this->assertStringContainsString('ASSY. TPL KUKIL 2', $msg);
+        $this->assertDatabaseMissing('production_material_receipts', ['material_issue_item_id' => $item->id]);
+
+        // Bila Production Plan menugaskan WO item ke ASSY 1, baru diizinkan di ASSY 1.
+        $plan = ProductionPlan::create(['plan_date' => now()->toDateString()]);
+        ProductionPlanItem::create([
+            'production_plan_id' => $plan->id,
+            'work_order_id' => $item->workOrderItem->work_order_id,
+            'machine_id' => $assy1->id,
+            'origin_machine_id' => $assy2->id,
+            'wip_part_id' => $item->workOrderItem->parent_part_id,
+            'target_d' => 10,
+        ]);
+
+        $this->postJson('/api/receipts/confirm', [
+            'tag' => 'TAG-ASSY2-ONLY',
+            'machine_id' => $assy1->id,
+        ])->assertOk();
     }
 }

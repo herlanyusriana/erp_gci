@@ -149,5 +149,6 @@
     "Rencana mesin tidak dapat dihapus karena masih terkait proses berikutnya.": "The machine plan cannot be deleted because a downstream process is still planned.",
     "Tidak ada rencana :number pada mesin :machine di rentang tanggal ini.": "No plan found for :number on machine :machine within this date range.",
     "Rencana :number pada mesin :machine dihapus (WO tetap ada).": "Plan for :number on machine :machine deleted (the WO is retained).",
-    "WO :number tidak dapat dihapus karena masih memiliki rencana di Production Plan (:plans). Hapus rencana di Production Plan terlebih dahulu.": "WO :number cannot be deleted because it still has schedules in Production Plan (:plans). Delete its plan in Production Plan first."
+    "WO :number tidak dapat dihapus karena masih memiliki rencana di Production Plan (:plans). Hapus rencana di Production Plan terlebih dahulu.": "WO :number cannot be deleted because it still has schedules in Production Plan (:plans). Delete its plan in Production Plan first.",
+    "Mesin :scanned tidak sesuai BOM/Plan. Material ini untuk mesin :expected.": "Machine :scanned does not match BOM/Plan. This material belongs to :expected."
 }

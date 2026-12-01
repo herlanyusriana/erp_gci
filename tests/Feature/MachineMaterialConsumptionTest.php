@@ -6,6 +6,8 @@ use App\Models\MaterialIssueItem;
 use App\Models\Part;
 use App\Models\PartStock;
 use App\Models\ProductionMaterialReceipt;
+use App\Models\ProductionPlan;
+use App\Models\ProductionPlanItem;
 use App\Models\ProductionResult;
 use App\Models\User;
 use App\Models\WorkOrder;
@@ -335,9 +337,23 @@ it('rejects receipt at a machine outside the item routing group', function () {
     expect(ProductionMaterialReceipt::where('material_issue_item_id', $f['issueItem']->id)->count())->toBe(0);
 });
 
-it('allows another active machine in the routing name prefix group', function () {
+it('rejects another active machine with the same name prefix unless planned in production plan', function () {
     $f = machineMaterialFixture();
     $other = Machine::create(['machine_code' => 'SAME-'.uniqid(), 'machine_name' => 'Machine sibling', 'is_active' => true]);
+
+    expect(fn () => app(ProductionReceiptService::class)->confirm(null, $other->id, materialIssueItemId: $f['issueItem']->id))->toThrow(ValidationException::class);
+    expect(ProductionMaterialReceipt::where('material_issue_item_id', $f['issueItem']->id)->count())->toBe(0);
+
+    $plan = ProductionPlan::create(['plan_date' => now()->toDateString()]);
+    ProductionPlanItem::create([
+        'production_plan_id' => $plan->id,
+        'work_order_id' => $f['wo']->id,
+        'machine_id' => $other->id,
+        'origin_machine_id' => $f['machine']->id,
+        'wip_part_id' => $f['fg']->id,
+        'target_d' => 10,
+    ]);
+
     $receipt = app(ProductionReceiptService::class)->confirm(null, $other->id, materialIssueItemId: $f['issueItem']->id);
 
     app(ProductionResultService::class)->report($f['wo'], $f['fg']->id, ['qty_good' => 5, 'machine_id' => $other->id]);

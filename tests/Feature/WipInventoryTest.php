@@ -816,4 +816,63 @@ class WipInventoryTest extends TestCase
         $this->assertSame('HCGCI 26-0901', $fresh->invoice_no);
         $this->assertSame('YONGXIN', $fresh->supplier_name);
     }
+
+    public function test_raw_material_issued_follows_receiving_machine_even_when_bom_machine_differs(): void
+    {
+        $assy1 = Machine::create(['machine_code' => 'ASSY_1_WIP', 'machine_name' => 'ASSY WIP TEST 1', 'is_active' => true]);
+        $assy2 = Machine::create(['machine_code' => 'ASSY_2_WIP', 'machine_name' => 'ASSY WIP TEST 2', 'is_active' => true]);
+
+        // WO item BOM menunjuk ASSY 1, tetapi material diterima & dikonsumsi di ASSY 2.
+        $this->item->update(['machine_id' => $assy1->id]);
+        $receipt = $this->receipt(now()->toDateString(), 100, 30, $assy2);
+        $result = ProductionResult::create([
+            'work_order_id' => $this->wo->id,
+            'parent_part_id' => $this->wo->part_id,
+            'machine_id' => $assy2->id,
+            'qty_good' => 30,
+            'qty_reject' => 0,
+            'uom' => 'PCS',
+            'result_date' => now()->toDateString(),
+        ]);
+        WorkOrderConsumption::create([
+            'work_order_id' => $this->wo->id,
+            'work_order_item_id' => $this->item->id,
+            'production_result_id' => $result->id,
+            'production_material_receipt_id' => $receipt->id,
+            'part_stock_id' => 1,
+            'part_id' => $this->part->id,
+            'qty' => 30,
+            'uom' => 'KGM',
+        ]);
+
+        $today = now()->toDateString();
+        $rows = app(WipInventoryService::class)->forRange($today, $today, null, WipInventoryService::CATEGORY_MATERIAL);
+
+        $rowAssy2 = collect($rows)->first(fn (array $r) => (int) $r['machine_id'] === $assy2->id && (int) $r['part_id'] === $this->part->id);
+        $rowAssy1 = collect($rows)->first(fn (array $r) => (int) $r['machine_id'] === $assy1->id && (int) $r['part_id'] === $this->part->id);
+
+        $this->assertNotNull($rowAssy2);
+        $this->assertEqualsWithDelta(100.0, (float) $rowAssy2['received_qty'], 0.001);
+        $this->assertEqualsWithDelta(30.0, (float) $rowAssy2['issued_qty'], 0.001);
+        $this->assertEqualsWithDelta(70.0, (float) $rowAssy2['ending_qty'], 0.001);
+        $this->assertNull($rowAssy1);
+    }
+
+    public function test_migration_moves_ino1s_receipt_from_assy1_to_assy2(): void
+    {
+        $assy1 = Machine::create(['machine_code' => 'ASSY_TPL_KUKIL_1', 'machine_name' => 'ASSY. TPL KUKIL 1', 'is_active' => true]);
+        $assy2 = Machine::create(['machine_code' => 'ASSY_TPL_KUKIL_2', 'machine_name' => 'ASSY. TPL KUKIL 2', 'is_active' => true]);
+        Location::firstOrCreate(['code' => 'ASSY_TPL_KUKIL_2'], ['name' => 'ASSY. TPL KUKIL 2', 'type' => Location::TYPE_MACHINE, 'is_active' => true]);
+
+        $damperPart = Part::where('part_number', '5040JA3071C')->firstOrFail();
+        $receipt = $this->receiptForPart($damperPart, '2026-11-28', 4000, $assy1);
+        $receipt->update(['location_code' => 'ASSY_TPL_KUKIL_1']);
+
+        $migration = require database_path('migrations/2026_12_01_000002_move_ino1s_receipt_from_assy1_to_assy2.php');
+        $migration->up();
+
+        $fresh = $receipt->fresh();
+        $this->assertSame($assy2->id, (int) $fresh->machine_id);
+        $this->assertSame('ASSY_TPL_KUKIL_2', $fresh->location_code);
+    }
 }

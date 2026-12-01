@@ -68,10 +68,46 @@ class MachineRouting
         if ($machine === null || ! $machine->is_active) {
             throw ValidationException::withMessages(['machine_id' => __('Mesin tidak ditemukan atau tidak aktif.')]);
         }
-        if ($item->machine_id !== null
-            && self::groupKey($item->machine, $item->machine_id) !== self::groupKey($machine, $machine->id)
-            && ! self::isPlannedForItem($machine, $item)) {
-            throw ValidationException::withMessages(['machine_id' => __('Mesin tidak sesuai grup routing item WO.')]);
+
+        if ($item->machine_id === null || (int) $item->machine_id === (int) $machine->id) {
+            return;
         }
+
+        if (self::isPlannedForItem($machine, $item)) {
+            return;
+        }
+
+        $plannedNames = ProductionPlanItem::query()
+            ->with('machine:id,machine_name')
+            ->where('work_order_id', $item->work_order_id)
+            ->where('target_d', '>', 0)
+            ->where(function ($query) use ($item): void {
+                if ($item->parent_part_id !== null) {
+                    $query->where('wip_part_id', $item->parent_part_id);
+                }
+                if ($item->machine_id !== null) {
+                    if ($item->parent_part_id !== null) {
+                        $query->orWhere('origin_machine_id', $item->machine_id);
+                    } else {
+                        $query->where('origin_machine_id', $item->machine_id);
+                    }
+                }
+            })
+            ->get()
+            ->pluck('machine.machine_name')
+            ->filter()
+            ->unique()
+            ->values();
+
+        $expected = $plannedNames->isNotEmpty()
+            ? $plannedNames->implode(' / ')
+            : ($item->machine?->machine_name ?? '—');
+
+        throw ValidationException::withMessages([
+            'machine_id' => __('Mesin :scanned tidak sesuai BOM/Plan. Material ini untuk mesin :expected.', [
+                'scanned' => $machine->machine_name,
+                'expected' => $expected,
+            ]),
+        ]);
     }
 }

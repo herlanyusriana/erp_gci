@@ -149,5 +149,6 @@
     "Rencana mesin tidak dapat dihapus karena masih terkait proses berikutnya.": "Rencana mesin tidak dapat dihapus karena masih terkait proses berikutnya.",
     "Tidak ada rencana :number pada mesin :machine di rentang tanggal ini.": "Tidak ada rencana :number pada mesin :machine di rentang tanggal ini.",
     "Rencana :number pada mesin :machine dihapus (WO tetap ada).": "Rencana :number pada mesin :machine dihapus (WO tetap ada).",
-    "WO :number tidak dapat dihapus karena masih memiliki rencana di Production Plan (:plans). Hapus rencana di Production Plan terlebih dahulu.": "WO :number tidak dapat dihapus karena masih memiliki rencana di Production Plan (:plans). Hapus rencana di Production Plan terlebih dahulu."
+    "WO :number tidak dapat dihapus karena masih memiliki rencana di Production Plan (:plans). Hapus rencana di Production Plan terlebih dahulu.": "WO :number tidak dapat dihapus karena masih memiliki rencana di Production Plan (:plans). Hapus rencana di Production Plan terlebih dahulu.",
+    "Mesin :scanned tidak sesuai BOM/Plan. Material ini untuk mesin :expected.": "Mesin :scanned tidak sesuai BOM/Plan. Material ini untuk mesin :expected."
 }

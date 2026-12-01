@@ -149,5 +149,6 @@
     "Rencana mesin tidak dapat dihapus karena masih terkait proses berikutnya.": "후속 공정 계획이 아직 남아 있어 설비 계획을 삭제할 수 없습니다.",
     "Tidak ada rencana :number pada mesin :machine di rentang tanggal ini.": "이 날짜 범위에서 설비 :machine의 :number 계획을 찾을 수 없습니다.",
     "Rencana :number pada mesin :machine dihapus (WO tetap ada).": "설비 :machine의 :number 계획이 삭제되었습니다(작업 지시는 유지됩니다).",
-    "WO :number tidak dapat dihapus karena masih memiliki rencana di Production Plan (:plans). Hapus rencana di Production Plan terlebih dahulu.": "작업 지시 :number에 생산 계획(:plans)이 아직 남아 있어 삭제할 수 없습니다. 먼저 생산 계획에서 해당 계획을 삭제해 주세요."
+    "WO :number tidak dapat dihapus karena masih memiliki rencana di Production Plan (:plans). Hapus rencana di Production Plan terlebih dahulu.": "작업 지시 :number에 생산 계획(:plans)이 아직 남아 있어 삭제할 수 없습니다. 먼저 생산 계획에서 해당 계획을 삭제해 주세요.",
+    "Mesin :scanned tidak sesuai BOM/Plan. Material ini untuk mesin :expected.": "기계 :scanned 은(는) BOM/계획과 일치하지 않습니다. 이 자재는 :expected 설비용입니다."
 }

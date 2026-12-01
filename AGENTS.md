@@ -26,6 +26,22 @@ mengubah pola tanpa alasan jelas.
 
 Selalu jalankan `vendor/bin/pint` dan `npm run build` setelah perubahan PHP/Vue.
 
+## Analisis Dampak Lintas Modul — WAJIB sebelum mengubah field/alur
+
+Jangan pernah mengubah satu form/endpoint secara terisolasi. Sebelum edit:
+
+1. **Lacak alur hulu–hilir penuh:** grep seluruh pemanggil di frontend (termasuk
+   halaman Show/Index/form terkait seperti PO ↔ Local PO ↔ Arrival ↔ Receive ↔
+   IQC ↔ Stock ↔ Material Issue ↔ Production/WIP ↔ Delivery), `app/Services`,
+   `app/Exports`, template PDF/label (`resources/views`), `erp_gci_mobile`, dan
+   `tests/Feature`.
+2. **Cek efek samping:** aturan validasi `required`/`nullable`, nilai lama saat
+   `update()` (jangan menimpa data historis menjadi null/0), perubahan basis
+   satuan/qty (`KGM`/`COIL`/`PCS`), data bawaan ke tabel berikutnya (`invoice_no`,
+   `location_code`, `model`), serta kolom Excel/PDF.
+3. **Tanya dulu bila ada ambiguitas atau tradeoff:** paparkan ringkas efek ke
+   modul lain dan ajukan pertanyaan (`ask_question`) sebelum menulis kode.
+
 ## Skills — WAJIB (baca sebelum eksekusi)
 
 Sebelum mulai mengerjakan atau mengedit apa pun, **load skill yang relevan**
@@ -45,6 +61,7 @@ Peta domain ke skill di repo ini:
 
 | Domain pekerjaan | Skill yang wajib di-load |
 | --- | --- |
+| Mengubah/menghapus field, validasi, UOM, status, atau alur lintas modul | `cross-module-impact` |
 | Controller, model, migration, query, service, policy, job, cache | `laravel-best-practices` |
 | Halaman/komponen Vue + Inertia, form, navigasi, deferred/polling | `inertia-vue-development` |
 | Styling Tailwind, layout, komponen UI, token warna | `tailwindcss-development` |

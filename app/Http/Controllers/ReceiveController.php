@@ -132,6 +132,7 @@ class ReceiveController extends Controller
             'totalPlanned' => $this->receiveService->plannedQuantity($arrivalItem),
             'totalReceived' => $totalReceived,
             'weightBasis' => $this->receiveService->usesWeightBasis($arrivalItem),
+            'requiresNetWeight' => $this->receiveService->requiresNetWeight($arrivalItem),
             'isLocal' => (bool) $arrivalItem->arrival?->is_local,
             'uomCodes' => UomCatalog::codes(),
             'packingUnits' => UomCatalog::packingUnits(),
@@ -155,9 +156,11 @@ class ReceiveController extends Controller
         }
 
         $weightBasis = $this->receiveService->usesWeightBasis($arrivalItem);
+        $requiresNetWeight = $this->receiveService->requiresNetWeight($arrivalItem);
 
         $validated = $request->validate([
             'receive_date' => ['required', 'date'],
+            'invoice_no' => ['nullable', 'string', 'max:255'],
             'truck_no' => ['required', 'string', 'max:1000'],
             'driver_name' => ['nullable', 'string', 'max:1000'],
             'location_code' => $this->locationRule(),
@@ -175,7 +178,7 @@ class ReceiveController extends Controller
             'tags.*.packing_count' => ['nullable', 'numeric', 'min:0'],
             'tags.*.packing_type' => ['nullable', 'string', 'max:50'],
             'tags.*.packing_qty' => ['nullable', 'numeric', 'min:0'],
-            'tags.*.net_weight' => $weightBasis
+            'tags.*.net_weight' => $requiresNetWeight
                 ? ['required', 'numeric', 'min:0.0001']
                 : ['nullable', 'numeric'],
             'tags.*.gross_weight' => ['nullable', 'numeric'],
@@ -270,6 +273,10 @@ class ReceiveController extends Controller
             }
 
             $partId = $this->receiveService->resolvePartId($arrivalItem);
+            $submittedInvoice = trim((string) ($validated['invoice_no'] ?? ''));
+            $invoiceNo = ($arrivalItem->arrival?->is_local && blank($arrivalItem->arrival?->invoice_no) && $submittedInvoice !== '')
+                ? strtoupper($submittedInvoice)
+                : $arrivalItem->arrival?->invoice_no;
 
             foreach ($validated['tags'] as $tagData) {
                 if (! UomCatalog::areEquivalent((string) $tagData['qty_unit'], $goodsUnit)) {
@@ -302,7 +309,7 @@ class ReceiveController extends Controller
                     'qty_unit' => $goodsUnit,
                     'qc_status' => 'pass',
                     'idempotency_key' => $idempotencyKey,
-                    'invoice_no' => $arrivalItem->arrival?->invoice_no,
+                    'invoice_no' => $invoiceNo,
                     'truck_no' => $truckNo,
                     'driver_name' => $driverName,
                     'location_code' => $locationCode,
@@ -406,7 +413,7 @@ class ReceiveController extends Controller
             'qty' => (float) $receive->qty,
             'net_weight' => (float) ($receive->net_weight ?? 0),
             'qty_unit' => (string) ($receive->qty_unit ?? $arrivalItem?->unit_goods ?? ''),
-            'invoice' => (string) ($arrival?->invoice_no ?? '-'),
+            'invoice' => (string) ($receive->invoice_no ?: $arrival?->invoice_no ?? '-'),
             'supplier' => (string) ($arrival?->senderName() ?? '-'),
             'arrival_type' => (string) ($arrival?->resolvedArrivalType() ?? IncomingArrival::TYPE_IMPORT),
         ];
@@ -426,6 +433,7 @@ class ReceiveController extends Controller
             'receive' => $receive,
             'arrivalItem' => $receive->arrivalItem,
             'weightBasis' => $this->receiveService->usesWeightBasisItem($receive),
+            'requiresNetWeight' => $this->receiveService->requiresNetWeightItem($receive),
             'isLocal' => (bool) $receive->arrivalItem?->arrival?->is_local,
             'uomCodes' => UomCatalog::codes(),
             'packingUnits' => UomCatalog::packingUnits(),
@@ -441,9 +449,11 @@ class ReceiveController extends Controller
         Gate::authorize('update', $receive);
 
         $weightBasis = $this->receiveService->usesWeightBasisItem($receive);
+        $requiresNetWeight = $this->receiveService->requiresNetWeightItem($receive);
 
         $validated = $request->validate([
             'receive_date' => ['required', 'date'],
+            'invoice_no' => ['nullable', 'string', 'max:255'],
             'tag' => ['nullable', 'string', 'max:255'],
             'truck_no' => ['nullable', 'string', 'max:1000'],
             'driver_name' => ['nullable', 'string', 'max:1000'],
@@ -459,7 +469,7 @@ class ReceiveController extends Controller
             'packing_count' => ['nullable', 'numeric', 'min:0'],
             'packing_type' => ['nullable', 'string', 'max:50'],
             'packing_qty' => ['nullable', 'numeric', 'min:0'],
-            'net_weight' => $weightBasis
+            'net_weight' => $requiresNetWeight
                 ? ['required', 'numeric', 'min:0.0001']
                 : ['nullable', 'numeric'],
             'gross_weight' => ['nullable', 'numeric'],
@@ -498,6 +508,9 @@ class ReceiveController extends Controller
             $receive->update([
                 ...(array_key_exists('location_code', $validated)
                     ? ['location_code' => $this->normalizeLocationCode($validated['location_code'])]
+                    : []),
+                ...(array_key_exists('invoice_no', $validated) && $arrivalItem->arrival?->is_local && blank($arrivalItem->arrival?->invoice_no)
+                    ? ['invoice_no' => trim((string) ($validated['invoice_no'] ?? '')) !== '' ? strtoupper(trim((string) $validated['invoice_no'])) : null]
                     : []),
                 'tag' => $tag,
                 'qty' => $validated['qty'],

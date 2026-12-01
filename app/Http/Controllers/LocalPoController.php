@@ -2,7 +2,7 @@
 
 namespace App\Http\Controllers;
 
-use App\Exports\ArrivalDetailExport;
+use App\Exports\LocalPoDetailExport;
 use App\Exports\LocalPoExport;
 use App\Models\IncomingArrival;
 use App\Models\Part;
@@ -415,6 +415,6 @@ class LocalPoController extends Controller
 
         $poNo = preg_replace('/[^A-Za-z0-9_-]/', '_', $arrival->po_no ?? $arrival->invoice_no ?? 'PO');
 
-        return Excel::download(new ArrivalDetailExport($arrival), 'local_po_'.$poNo.'_'.date('Y-m-d').'.xlsx');
+        return Excel::download(new LocalPoDetailExport($arrival), 'local_po_'.$poNo.'_'.date('Y-m-d').'.xlsx');
     }
 }

@@ -3,7 +3,7 @@
     use App\Support\UomCatalog;
 
     $resolvedTag = $receive->tag ?: '-';
-    $invoiceNo = $arrival?->invoice_no ?: ($arrival?->delivery_note_no ?: ($arrival?->arrival_no ?? '-'));
+    $invoiceNo = $receive->invoice_no ?: ($arrival?->invoice_no ?: ($arrival?->delivery_note_no ?: ($arrival?->arrival_no ?? '-')));
     $partName = $part?->part_name ?? '-';
     $partModel = trim((string) ($part?->model ?? ''));
     $partModel = ($partModel === '' || $partModel === '-') ? null : $partModel;

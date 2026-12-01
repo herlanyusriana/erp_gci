@@ -38,6 +38,7 @@ const props = defineProps<{
     totalPlanned: number;
     totalReceived: number;
     weightBasis: boolean;
+    requiresNetWeight?: boolean;
     isLocal: boolean;
     uomCodes: string[];
     packingUnits: string[];
@@ -103,6 +104,7 @@ const driverInputRef = ref<InstanceType<typeof MultiTagInput> | null>(null);
 
 const form = useForm({
     receive_date: props.section1Prefill?.receive_date || new Date().toISOString().slice(0, 10),
+    invoice_no: props.arrivalItem.arrival?.invoice_no ?? '',
     truck_no: props.section1Prefill?.truck_no ?? '',
     driver_name: props.section1Prefill?.driver_name ?? '',
     location_code: props.section1Prefill?.location_code ?? props.defaultLocation ?? 'BULK-AREA',
@@ -113,6 +115,9 @@ const form = useForm({
     idempotency_key: createIdempotencyKey(),
     tags: [] as any[],
 });
+
+const mustRequireNetWeight = computed(() => Boolean(props.requiresNetWeight ?? props.weightBasis));
+const invoiceEditable = computed(() => props.isLocal && !props.arrivalItem.arrival?.invoice_no);
 
 const submitting = ref(false);
 
@@ -497,7 +502,7 @@ function submit() {
         return;
     }
 
-    if (props.weightBasis && totals.value.net <= 0) {
+    if (mustRequireNetWeight.value && totals.value.net <= 0) {
         clientError.value = t('incoming.receiveNetWeightRequired');
         return;
     }
@@ -540,7 +545,7 @@ function submit() {
             packing_count: packingsData.length,
             packing_type: bundleConfig.packing_type,
             packing_qty: packingsData.length > 0 ? round4(bQty / packingsData.length) : round4(bQty),
-            net_weight: props.weightBasis ? round4(bNet) : (bNet > 0 ? round4(bNet) : null),
+            net_weight: mustRequireNetWeight.value ? round4(bNet) : (bNet > 0 ? round4(bNet) : null),
             packings: packingsData,
         };
     }) as any;
@@ -685,11 +690,21 @@ function submit() {
                     <div>
                         <label class="text-xs font-semibold text-ink-secondary">{{ t('incoming.invoiceNo') }}</label>
                         <input
+                            v-if="invoiceEditable"
+                            v-model="form.invoice_no"
+                            :aria-label="t('incoming.invoiceNo')"
+                            type="text"
+                            maxlength="255"
+                            class="mt-1 w-full rounded-lg border-borderline bg-surface px-3 py-2 font-mono text-sm uppercase text-ink-primary focus:border-primary focus:ring-primary"
+                        />
+                        <input
+                            v-else
                             type="text"
                             :value="arrivalItem.arrival?.invoice_no || '—'"
                             readonly
                             class="mt-1 w-full rounded-lg border-borderline bg-background px-3 py-2 font-mono text-sm font-medium text-ink-primary"
                         />
+                        <InputError v-if="invoiceEditable" :message="(form.errors as any).invoice_no" class="mt-1" />
                         <p
                             v-if="!arrivalItem.arrival?.invoice_no && arrivalItem.arrival?.delivery_note_no"
                             class="mt-1 text-[11px] text-ink-secondary"

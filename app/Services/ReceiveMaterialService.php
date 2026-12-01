@@ -115,6 +115,12 @@ class ReceiveMaterialService
      * Material non-berat (ROLL/PCS/SHEET/BAG/...) tetap memakai `qty_goods`
      * sesuai UOM aslinya meskipun `weight_nett` wajib diisi di Local PO / Arrival.
      */
+    public function isCoilUnit(IncomingArrivalItem $item): bool
+    {
+        return UomCatalog::normalize($item->unit_goods) === 'COIL'
+            || UomCatalog::normalize($item->unit_bundle) === 'COIL';
+    }
+
     public function usesWeightBasis(IncomingArrivalItem $item): bool
     {
         if ((float) $item->weight_nett <= 0) {
@@ -126,8 +132,27 @@ class ReceiveMaterialService
             return true;
         }
 
-        return $goodsUnit === 'COIL'
-            || UomCatalog::normalize($item->unit_bundle) === 'COIL';
+        return $this->isCoilUnit($item);
+    }
+
+    /**
+     * Apakah form Receive wajib mengisi Net Weight (KGM)?
+     * Berlaku untuk item berbasis berat dan item COIL (termasuk Local PO COIL
+     * yang dibuat tanpa Net Weight di awal).
+     */
+    public function requiresNetWeight(IncomingArrivalItem $item): bool
+    {
+        return $this->usesWeightBasis($item) || $this->isCoilUnit($item);
+    }
+
+    public function requiresNetWeightItem(IncomingReceive $receive): bool
+    {
+        if ($receive->arrivalItem !== null) {
+            return $this->requiresNetWeight($receive->arrivalItem);
+        }
+
+        return $this->usesWeightBasisItem($receive)
+            || UomCatalog::normalize($receive->qty_unit) === 'COIL';
     }
 
     /**
@@ -269,13 +294,18 @@ class ReceiveMaterialService
     {
         $unit = UomCatalog::canonical($receive->qty_unit ?? $receive->arrivalItem?->unit_goods);
         $qty = (float) $receive->qty;
+        $item = $receive->arrivalItem;
+        $isCoilStock = $unit === 'COIL' || ($item !== null && $this->isCoilUnit($item));
+
+        if ($isCoilStock || $this->usesWeightBasisItem($receive)) {
+            $weight = $this->postedWeight($receive);
+            if ($weight > 0) {
+                return [$weight, UomCatalog::WEIGHT];
+            }
+        }
 
         if ($unit !== null && ! UomCatalog::isWeight($unit) && $qty > 0) {
             return [$qty, $unit];
-        }
-
-        if ($this->usesWeightBasisItem($receive)) {
-            return [$this->postedWeight($receive), UomCatalog::WEIGHT];
         }
 
         return [$this->postedWeight($receive), $unit ?? UomCatalog::PIECE];

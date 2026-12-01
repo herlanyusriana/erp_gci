@@ -2,8 +2,11 @@
 
 namespace Tests\Feature;
 
+use App\Exports\LocalPoDetailExport;
+use App\Exports\LocalPoExport;
 use App\Models\IncomingArrival;
 use App\Models\IncomingArrivalItem;
+use App\Models\IncomingReceive;
 use App\Models\Part;
 use App\Models\PartStock;
 use App\Models\PartSubstitute;
@@ -301,5 +304,95 @@ class LocalPoTest extends TestCase
             ->assertSessionDoesntHaveErrors('items.4.qty_goods');
 
         $this->assertDatabaseMissing('incoming_arrivals', ['po_no' => 'LPO-UID-001']);
+    }
+
+    public function test_local_po_coil_without_net_weight_requires_net_weight_on_receive_posts_kgm_stock_and_saves_receive_invoice(): void
+    {
+        $partId = Part::where('part_number', 'CBKG07256C')->value('id');
+        $this->post(route('local-pos.store'), [
+            'po_no' => 'LPO-COIL-MIN-1',
+            'po_date' => now()->toDateString(),
+            'supplier_id' => $this->localSupplier()->id,
+            'currency' => 'IDR',
+            'items' => [[
+                'part_id' => $partId,
+                'size' => 'STD',
+                'qty_goods' => 2,
+                'unit_goods' => 'COIL',
+                'price' => 15000,
+            ]],
+        ])->assertSessionHasNoErrors()->assertRedirect();
+
+        $coilItem = IncomingArrivalItem::query()
+            ->whereHas('arrival', fn ($q) => $q->where('po_no', 'LPO-COIL-MIN-1'))
+            ->firstOrFail();
+
+        $this->get(route('receive.create', $coilItem))
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page
+                ->where('requiresNetWeight', true)
+                ->where('remainingQty', 2));
+
+        // Unit COIL wajib isi Net Weight saat Receive walaupun Local PO tidak punya Net Weight.
+        $this->post(route('receive.store', $coilItem), [
+            'receive_date' => now()->toDateString(),
+            'invoice_no' => 'sj-local-coil-01',
+            'truck_no' => 'B 9001 GCI',
+            'tags' => [['tag' => 'T-LPO-COIL-MIN', 'qty' => 2, 'qty_unit' => 'COIL']],
+        ])->assertSessionHasErrors('tags.0.net_weight');
+
+        $this->post(route('receive.store', $coilItem), [
+            'receive_date' => now()->toDateString(),
+            'invoice_no' => 'sj-local-coil-01',
+            'truck_no' => 'B 9001 GCI',
+            'tags' => [[
+                'tag' => 'T-LPO-COIL-MIN',
+                'qty' => 2,
+                'qty_unit' => 'COIL',
+                'net_weight' => 2500,
+            ]],
+        ])->assertSessionHasNoErrors()->assertRedirect();
+
+        $receive = IncomingReceive::where('tag', 'T-LPO-COIL-MIN')->firstOrFail();
+        $this->assertSame('SJ-LOCAL-COIL-01', $receive->invoice_no);
+
+        $stock = PartStock::where('tag', 'T-LPO-COIL-MIN')->firstOrFail();
+        $this->assertSame('KGM', $stock->qty_unit);
+        $this->assertEqualsWithDelta(2500.0, (float) $stock->qty, 0.001);
+
+        $this->get(route('receive.label', $receive))
+            ->assertOk()
+            ->assertSee('SJ-LOCAL-COIL-01');
+    }
+
+    public function test_local_po_exports_exclude_invoice_packing_and_net_weight_columns(): void
+    {
+        $partId = Part::where('part_number', 'CBKG07256C')->value('id');
+        $this->post(route('local-pos.store'), [
+            'po_no' => 'LPO-EXP-001',
+            'po_date' => now()->toDateString(),
+            'supplier_id' => $this->localSupplier()->id,
+            'currency' => 'IDR',
+            'items' => [[
+                'part_id' => $partId,
+                'size' => 'STD',
+                'qty_goods' => 20,
+                'unit_goods' => 'BAG',
+                'price' => 500,
+            ]],
+        ])->assertSessionHasNoErrors()->assertRedirect();
+
+        $arrival = IncomingArrival::where('po_no', 'LPO-EXP-001')->firstOrFail();
+
+        $summaryHeadings = (new LocalPoExport)->headings();
+        $detailHeadings = (new LocalPoDetailExport($arrival))->headings();
+
+        $this->assertNotContains('Invoice No', $summaryHeadings);
+        foreach (['Invoice No', 'Qty Bundle', 'Unit Bundle', 'Packing Qty', 'Packing Type', 'Weight Nett (KG)', 'Weight Gross (KG)'] as $removed) {
+            $this->assertNotContains($removed, $detailHeadings);
+        }
+
+        $this->get(route('local-pos.export'))->assertOk();
+        $this->get(route('local-pos.export-detail', $arrival))->assertOk();
     }
 }

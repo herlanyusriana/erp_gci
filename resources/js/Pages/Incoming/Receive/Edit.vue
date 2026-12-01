@@ -15,6 +15,7 @@ const props = defineProps<{
     receive: IncomingReceive;
     arrivalItem: IncomingArrivalItem;
     weightBasis: boolean;
+    requiresNetWeight?: boolean;
     isLocal: boolean;
     uomCodes: string[];
     packingUnits: string[];
@@ -33,6 +34,7 @@ const driverInputRef = ref<InstanceType<typeof MultiTagInput> | null>(null);
 
 const form = useForm({
     receive_date: props.receive.ata_date?.slice(0, 10) ?? '',
+    invoice_no: props.receive.invoice_no ?? props.arrivalItem.arrival?.invoice_no ?? '',
     tag: props.receive.tag ?? '',
     truck_no: props.receive.truck_no ?? '',
     driver_name: props.receive.driver_name ?? '',
@@ -113,6 +115,11 @@ function submit() {
                     <label class="text-xs font-semibold text-ink-secondary">{{ t('incoming.receiveDate') }}</label>
                     <input :aria-label="t('incoming.receiveDate')" v-model="form.receive_date" type="date" class="mt-1 w-full rounded-lg border-borderline bg-surface px-3 py-2 text-sm text-ink-primary focus:border-primary focus:ring-primary" />
                     <InputError :message="form.errors.receive_date" class="mt-1" />
+                </div>
+                <div v-if="isLocal && !arrivalItem.arrival?.invoice_no">
+                    <label class="text-xs font-semibold text-ink-secondary">{{ t('incoming.invoiceNo') }}</label>
+                    <input :aria-label="t('incoming.invoiceNo')" v-model="form.invoice_no" type="text" maxlength="255" class="mt-1 w-full rounded-lg border-borderline bg-surface px-3 py-2 font-mono text-sm uppercase text-ink-primary focus:border-primary focus:ring-primary" />
+                    <InputError :message="form.errors.invoice_no" class="mt-1" />
                 </div>
                 <div>
                     <label class="text-xs font-semibold text-ink-secondary">{{ t('incoming.tag') }}</label>

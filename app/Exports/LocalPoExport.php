@@ -28,7 +28,7 @@ class LocalPoExport implements FromCollection, WithColumnWidths, WithHeadings, W
     public function headings(): array
     {
         return [
-            'PO No', 'Invoice No', 'PO Date', 'Supplier', 'Part No', 'Part Name', 'Size',
+            'PO No', 'PO Date', 'Supplier', 'Part No', 'Part Name', 'Size',
             'Qty Ordered', 'Unit', 'Price', 'Total Price',
             'Qty Received', 'Remaining', 'Currency',
         ];
@@ -41,7 +41,6 @@ class LocalPoExport implements FromCollection, WithColumnWidths, WithHeadings, W
 
         return [
             $arrival?->po_no ?? '',
-            $arrival?->invoice_no ?? '',
             optional($arrival?->invoice_date)->format('Y-m-d') ?? '',
             $arrival?->supplier?->supplier_name ?? '',
             $item->part?->part_number ?? '',

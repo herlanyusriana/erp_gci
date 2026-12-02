@@ -215,6 +215,11 @@ function openPackagingModalForRows(targetRows: LabelRow[]) {
 }
 
 function openPackagingModal(row: LabelRow) {
+    if (selectedIds.value.length > 1 && selectedIds.value.includes(row.id)) {
+        openBatchPackagingModal();
+        return;
+    }
+
     openPackagingModalForRows([row]);
 }
 
@@ -493,11 +498,14 @@ function deliver(row: LabelRow) {
                             <div class="flex flex-wrap justify-end gap-1.5">
                                 <button
                                     type="button"
-                                    :disabled="!canPrint(row) || row.qty_good <= 0"
+                                    :disabled="!canPrint(row) || row.qty_good <= 0 || (selectedIds.length > 1 && !selectedIds.includes(row.id))"
                                     class="rounded-md border border-primary px-2.5 py-1 text-xs font-semibold text-primary transition hover:bg-primary-light disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                                     @click="openPackagingModal(row)"
                                 >
-                                    {{ t('production.printGood') }}
+                                    {{ selectedIds.length > 1 && selectedIds.includes(row.id)
+                                        ? `${t('production.printGood')} (${selectedIds.length})`
+                                        : t('production.printGood')
+                                    }}
                                 </button>
                                 <button
                                     type="button"

@@ -438,6 +438,48 @@ class PickingListTest extends TestCase
         $this->assertArrayNotHasKey('stockStatuses', $page['props']);
     }
 
+    public function test_create_page_provides_pcs_uom_fallback_when_fg_part_has_null_uom(): void
+    {
+        $this->fg->update(['uom_id' => null]);
+
+        $page = $this->get(route('picking-lists.create'))->assertOk()->viewData('page');
+        $fgRow = collect($page['props']['parts'])->firstWhere('id', $this->fg->id);
+
+        $this->assertIsArray($fgRow);
+        $this->assertSame('PCS', $fgRow['uom']);
+    }
+
+    public function test_store_and_generate_deliveries_resolve_uom_when_qty_unit_is_omitted(): void
+    {
+        $this->fg->update(['uom_id' => null]);
+        $this->fgStock('TAG-PICK-UOM-'.uniqid(), 50);
+
+        $this->post(route('picking-lists.store'), [
+            'picking_date' => now()->toDateString(),
+            'items' => [[
+                'sequence' => 1,
+                'customer_id' => $this->customerA->id,
+                'part_id' => $this->fg->id,
+                'qty' => 5,
+            ]],
+        ])->assertRedirect();
+
+        $list = PickingList::latest('id')->firstOrFail();
+        $item = $list->items()->firstOrFail();
+        $this->assertSame('PCS', $item->qty_unit);
+
+        $editPage = $this->get(route('picking-lists.edit', $list))->assertOk()->viewData('page');
+        $this->assertSame('PCS', $editPage['props']['pickingList']['items'][0]['qty_unit']);
+
+        $this->post(route('picking-lists.deliveries.generate', $list))->assertRedirect();
+
+        $deliveryItem = Delivery::where('picking_list_id', $list->id)
+            ->firstOrFail()
+            ->items()
+            ->firstOrFail();
+        $this->assertSame('PCS', $deliveryItem->qty_unit);
+    }
+
     public function test_picking_requires_permission(): void
     {
         $qc = User::where('email', 'qc@geumcheon.local')->firstOrFail();

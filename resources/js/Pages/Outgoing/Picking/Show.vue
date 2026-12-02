@@ -149,7 +149,7 @@ function destroy() {
                 <li v-for="item in shortItems" :key="item.id">
                     {{ t('picking.seq') }} {{ item.sequence }} · {{ item.part?.part_name ?? '—' }} ·
                     {{ item.customer?.customer_name ?? '—' }}:
-                    {{ t('picking.shortage') }} {{ item.stock_shortage }} {{ item.qty_unit ?? '' }}
+                    {{ t('picking.shortage') }} {{ item.stock_shortage }} {{ item.qty_unit ?? item.part?.uom?.code ?? 'PCS' }}
                     ({{ statusLabel(item.stock_status) }})
                 </li>
             </ul>
@@ -186,7 +186,7 @@ function destroy() {
                             <td class="px-4 py-3 text-ink-secondary">{{ item.part?.model ?? '—' }}</td>
                             <td class="px-4 py-3 font-mono text-xs text-ink-primary">{{ item.part?.part_number ?? '—' }}</td>
                             <td class="px-4 py-3 text-right tabular-nums font-semibold text-ink-primary">{{ item.qty }}</td>
-                            <td class="px-4 py-3 text-xs uppercase text-ink-secondary">{{ item.qty_unit ?? item.part?.uom?.code ?? '—' }}</td>
+                            <td class="px-4 py-3 text-xs uppercase text-ink-secondary">{{ item.qty_unit ?? item.part?.uom?.code ?? 'PCS' }}</td>
                             <td class="px-4 py-3">
                                 <StatusBadge :tone="statusTone(item.stock_status)">{{ statusLabel(item.stock_status) }}</StatusBadge>
                             </td>

@@ -79,7 +79,7 @@ const form = useForm({
         customer_id: item.customer_id,
         part_id: item.part_id,
         qty: String(item.qty),
-        qty_unit: item.qty_unit,
+        qty_unit: item.qty_unit ?? props.parts.find((part) => part.id === item.part_id)?.uom ?? 'PCS',
     })),
 });
 
@@ -321,7 +321,7 @@ function removeRow(row: Row): void {
 
 function onPartChange(row: Row): void {
     const part = partById.value.get(Number(row.part_id));
-    row.qty_unit = part?.uom ?? null;
+    row.qty_unit = row.part_id === '' ? null : (part?.uom ?? 'PCS');
 
     if (row.part_id !== '') {
         focusRow(row, 'qty');

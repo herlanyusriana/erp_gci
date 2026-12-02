@@ -87,7 +87,7 @@ class PickingListController extends Controller
     {
         Gate::authorize('update', $pickingList);
 
-        $pickingList->load('items');
+        $pickingList->load('items.part.uom:id,code');
 
         return Inertia::render('Outgoing/Picking/Form', [
             'pickingList' => $pickingList,

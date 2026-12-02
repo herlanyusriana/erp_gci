@@ -40,15 +40,24 @@ class MasterDataSeeder extends Seeder
         // UOMs — master resmi di-seed oleh UomSeeder; di sini hanya lookup.
         $uomIds = [];
         foreach ($data['uoms'] as $code) {
-            $uomIds[$code] = Uom::firstOrCreate(
-                ['code' => strtoupper($code)],
-                ['name' => strtoupper($code), 'is_active' => true],
+            $normalized = strtoupper((string) $code);
+            $uomIds[$normalized] = Uom::firstOrCreate(
+                ['code' => $normalized],
+                ['name' => $normalized, 'is_active' => true],
             )->id;
         }
+
+        $pcsUomId = $uomIds['PCS']
+            ?? Uom::firstOrCreate(['code' => 'PCS'], ['name' => 'Pieces', 'is_active' => true])->id;
 
         // Parts
         $partIds = [];
         foreach ($data['parts'] as $p) {
+            $rawUom = isset($p['uom']) ? strtoupper(trim((string) $p['uom'])) : null;
+            $uomId = ($rawUom !== null && $rawUom !== '')
+                ? ($uomIds[$rawUom] ?? null)
+                : (strtoupper((string) ($p['part_type'] ?? '')) === 'FG' ? $pcsUomId : null);
+
             $part = Part::withTrashed()
                 ->updateOrCreate(
                     ['part_number' => $p['part_number']],
@@ -57,7 +66,7 @@ class MasterDataSeeder extends Seeder
                         'hs_code' => $p['hs_code'] ?? null,
                         'part_type_id' => $typeIds[$p['part_type']] ?? null,
                         'model' => $p['model'],
-                        'uom_id' => isset($p['uom']) ? ($uomIds[$p['uom']] ?? null) : null,
+                        'uom_id' => $uomId,
                         'size' => $p['size'],
                         'nett_weight' => $p['nett_weight'],
                         'is_active' => true,

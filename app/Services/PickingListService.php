@@ -12,6 +12,7 @@ use App\Models\PickingList;
 use App\Models\PickingListItem;
 use App\Models\WorkOrder;
 use App\Support\DocumentNumber;
+use App\Support\UomCatalog;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -95,6 +96,16 @@ class PickingListService
         // dua baris untuk part yang sama tidak sama-sama dinyatakan cukup.
         $allocated = [];
 
+        $partIds = collect($rows)->pluck('part_id')->filter()->unique()->values()->all();
+        $partUoms = $partIds === []
+            ? []
+            : Part::query()
+                ->whereIn('id', $partIds)
+                ->with('uom:id,code')
+                ->get(['id', 'uom_id'])
+                ->mapWithKeys(fn (Part $part): array => [$part->id => $part->uom?->code])
+                ->all();
+
         foreach ($rows as $row) {
             $partId = (int) $row['part_id'];
             $qty = round((float) $row['qty'], 4);
@@ -106,7 +117,10 @@ class PickingListService
                 'customer_id' => (int) $row['customer_id'],
                 'part_id' => $partId,
                 'qty' => $qty,
-                'qty_unit' => $row['qty_unit'] ?? null,
+                'qty_unit' => $this->resolveQtyUnit(
+                    isset($row['qty_unit']) ? (string) $row['qty_unit'] : null,
+                    $partUoms[$partId] ?? null,
+                ),
                 'stock_available' => $check['available'],
                 'stock_shortage' => $check['shortage'],
                 'stock_status' => $check['status'],
@@ -233,7 +247,7 @@ class PickingListService
                         'part_id' => $item->part_id,
                         'tag' => null,
                         'qty' => $item->qty,
-                        'qty_unit' => $item->qty_unit ?? $item->part?->uom?->code,
+                        'qty_unit' => $this->resolveQtyUnit($item->qty_unit, $item->part?->uom?->code),
                         'sequence' => $item->sequence,
                         'is_picked' => false,
                         'price' => $price !== null ? (float) $price : null,
@@ -283,9 +297,16 @@ class PickingListService
                 'part_number' => (string) $part->part_number,
                 'part_name' => (string) $part->part_name,
                 'model' => $part->model,
-                'uom' => $part->uom?->code,
+                'uom' => $this->resolveQtyUnit(null, $part->uom?->code),
                 'stock' => round((float) ($stocks[$part->id] ?? 0), 4),
             ])
             ->all();
+    }
+
+    private function resolveQtyUnit(?string $rawQtyUnit, ?string $partUomCode): string
+    {
+        return UomCatalog::normalize($rawQtyUnit)
+            ?? UomCatalog::normalize($partUomCode)
+            ?? UomCatalog::PIECE;
     }
 }

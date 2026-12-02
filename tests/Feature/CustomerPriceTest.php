@@ -306,4 +306,95 @@ class CustomerPriceTest extends TestCase
 
         $this->assertSame(0, CustomerPrice::count());
     }
+
+    public function test_saving_customer_price_backfills_existing_unreleased_delivery_with_missing_price(): void
+    {
+        $unreleased = Delivery::create([
+            'delivery_no' => Delivery::generateDeliveryNo(now()),
+            'customer_id' => $this->customer->id,
+            'delivery_date' => now()->toDateString(),
+            'status' => Delivery::STATUS_QC_PASSED,
+            'created_by' => $this->admin->id,
+        ]);
+        $missingItem = $unreleased->items()->create([
+            'part_id' => $this->fg->id,
+            'qty' => 220,
+            'qty_unit' => 'PCS',
+            'sequence' => 1,
+            'price' => null,
+            'total_price' => null,
+        ]);
+
+        // DO yang sudah dirilis tidak boleh ikut berubah walau harganya berbeda.
+        $released = Delivery::create([
+            'delivery_no' => Delivery::generateDeliveryNo(now()),
+            'customer_id' => $this->customer->id,
+            'delivery_date' => now()->toDateString(),
+            'status' => Delivery::STATUS_RELEASED,
+            'created_by' => $this->admin->id,
+        ]);
+        $releasedItem = $released->items()->create([
+            'part_id' => $this->fg->id,
+            'qty' => 10,
+            'qty_unit' => 'PCS',
+            'sequence' => 1,
+            'price' => null,
+            'total_price' => null,
+        ]);
+
+        $this->post(route('customer-prices.store'), [
+            'customer_id' => $this->customer->id,
+            'prices' => [
+                ['part_id' => $this->fg->id, 'price' => 5000, 'currency' => 'IDR', 'is_active' => true],
+            ],
+        ])->assertRedirect();
+
+        $this->assertEqualsWithDelta(5000.0, (float) $missingItem->fresh()->price, 1e-6);
+        $this->assertEqualsWithDelta(1100000.0, (float) $missingItem->fresh()->total_price, 1e-6);
+        $this->assertNull($releasedItem->fresh()->price);
+
+        // Setelah harga master diubah, tombol Perbarui Harga memperbarui DO belum dirilis.
+        CustomerPrice::where('customer_id', $this->customer->id)
+            ->where('part_id', $this->fg->id)
+            ->update(['price' => 6000]);
+
+        $this->post(route('deliveries.sync-prices', $unreleased))->assertSessionHas('success');
+        $this->assertEqualsWithDelta(6000.0, (float) $missingItem->fresh()->price, 1e-6);
+        $this->assertEqualsWithDelta(1320000.0, (float) $missingItem->fresh()->total_price, 1e-6);
+
+        $this->post(route('deliveries.sync-prices', $released))->assertSessionHas('error');
+        $this->assertNull($releasedItem->fresh()->price);
+    }
+
+    public function test_opening_unreleased_delivery_fills_missing_price_from_active_master(): void
+    {
+        $delivery = Delivery::create([
+            'delivery_no' => Delivery::generateDeliveryNo(now()),
+            'customer_id' => $this->customer->id,
+            'delivery_date' => now()->toDateString(),
+            'status' => Delivery::STATUS_QC_PASSED,
+            'created_by' => $this->admin->id,
+        ]);
+        $item = $delivery->items()->create([
+            'part_id' => $this->fg->id,
+            'qty' => 220,
+            'qty_unit' => 'PCS',
+            'sequence' => 1,
+            'price' => null,
+            'total_price' => null,
+        ]);
+
+        CustomerPrice::create([
+            'customer_id' => $this->customer->id,
+            'part_id' => $this->fg->id,
+            'price' => 1500,
+            'currency' => 'IDR',
+            'is_active' => true,
+        ]);
+
+        $this->get(route('deliveries.show', $delivery))->assertOk();
+
+        $this->assertEqualsWithDelta(1500.0, (float) $item->fresh()->price, 1e-6);
+        $this->assertEqualsWithDelta(330000.0, (float) $item->fresh()->total_price, 1e-6);
+    }
 }

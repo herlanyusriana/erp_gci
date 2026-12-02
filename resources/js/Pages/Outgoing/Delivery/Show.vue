@@ -276,6 +276,10 @@ const totalAmount = computed(() => props.delivery.items.reduce((sum, item) => su
 
 // Baris rencana tanpa harga jual akan tercetak 0 di invoice.
 const missingPriceCount = computed(() => props.delivery.items.filter((item) => item.price === null).length);
+
+function syncPrices() {
+    router.post(route('deliveries.sync-prices', props.delivery.id), {}, { preserveScroll: true });
+}
 </script>
 
 <template>
@@ -301,6 +305,14 @@ const missingPriceCount = computed(() => props.delivery.items.filter((item) => i
                 </p>
             </div>
             <div class="flex flex-wrap gap-2">
+                <button
+                    v-if="delivery.status !== 'released'"
+                    type="button"
+                    class="rounded-md border border-borderline px-4 py-2 text-sm font-medium text-ink-primary transition hover:bg-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1 focus-visible:ring-offset-surface"
+                    @click="syncPrices"
+                >
+                    {{ t('customerPrice.syncPrices') }}
+                </button>
                 <Link
                     v-if="delivery.status !== 'draft' && delivery.status !== 'released'"
                     :href="route('deliveries.label', delivery.id)"
@@ -716,12 +728,21 @@ const missingPriceCount = computed(() => props.delivery.items.filter((item) => i
                 <p class="text-sm font-semibold text-warning-ink">{{ t('customerPrice.missingTitle') }}</p>
                 <p class="mt-0.5 text-xs text-warning-ink">{{ t('customerPrice.missingHint') }}</p>
             </div>
-            <Link
-                :href="route('customer-prices.index', { customer_id: delivery.customer.id })"
-                class="rounded-md border border-warning px-3 py-1.5 text-xs font-semibold text-warning-ink transition hover:bg-warning/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-warning"
-            >
-                {{ t('customerPrice.managePrices') }}
-            </Link>
+            <div class="flex flex-wrap items-center gap-2">
+                <button
+                    type="button"
+                    class="rounded-md bg-warning px-3 py-1.5 text-xs font-semibold text-white transition hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-warning"
+                    @click="syncPrices"
+                >
+                    {{ t('customerPrice.syncPrices') }}
+                </button>
+                <Link
+                    :href="route('customer-prices.index', { customer_id: delivery.customer.id })"
+                    class="rounded-md border border-warning px-3 py-1.5 text-xs font-semibold text-warning-ink transition hover:bg-warning/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-warning"
+                >
+                    {{ t('customerPrice.managePrices') }}
+                </Link>
+            </div>
         </div>
 
         <div class="overflow-hidden rounded-xl border border-borderline bg-surface">

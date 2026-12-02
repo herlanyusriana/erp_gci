@@ -87,6 +87,7 @@ Route::middleware(['auth'])->group(function () {
     Route::post('deliveries/{delivery}/items/{item}/toggle-picked', [DeliveryController::class, 'toggleItemPicked'])->whereNumber(['delivery', 'item'])->name('deliveries.items.toggle-picked');
     Route::put('deliveries/{delivery}/documents', [DeliveryController::class, 'updateDocuments'])->whereNumber('delivery')->name('deliveries.documents.update');
     Route::post('deliveries/{delivery}/release-ceisa', [DeliveryController::class, 'releaseCeisa'])->whereNumber('delivery')->name('deliveries.release-ceisa');
+    Route::post('deliveries/{delivery}/sync-prices', [DeliveryController::class, 'syncPrices'])->whereNumber('delivery')->name('deliveries.sync-prices');
     Route::post('deliveries/{delivery}/submit', [DeliveryController::class, 'submitOutgoing'])->whereNumber('delivery')->name('deliveries.submit');
     Route::get('deliveries/{delivery}/label', [DeliveryController::class, 'printLabel'])->whereNumber('delivery')->name('deliveries.label');
     Route::get('deliveries/{delivery}/print', [DeliveryController::class, 'print'])->whereNumber('delivery')->name('deliveries.print');

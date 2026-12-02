@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\CustomerPrice;
 use App\Models\Delivery;
 use App\Models\DeliveryScan;
 use App\Models\Location;
@@ -21,6 +22,86 @@ use Illuminate\Validation\ValidationException;
  */
 class DeliveryService
 {
+    /**
+     * Sinkronkan harga jual dari master ke baris pengiriman yang belum dirilis.
+     * Mode `onlyMissing` menjaga harga snapshot lama agar tidak tertimpa, hanya
+     * mengisi baris yang masih `price = null`.
+     */
+    public function syncPricesFromMaster(Delivery $delivery, bool $onlyMissing = false): int
+    {
+        if ($delivery->isReleased() || $delivery->customer_id === null) {
+            return 0;
+        }
+
+        $delivery->loadMissing('items');
+        if ($delivery->items->isEmpty()) {
+            return 0;
+        }
+
+        $partIds = $delivery->items->pluck('part_id')->unique()->values()->all();
+        $prices = CustomerPrice::query()
+            ->where('customer_id', $delivery->customer_id)
+            ->whereIn('part_id', $partIds)
+            ->where('is_active', true)
+            ->pluck('price', 'part_id');
+
+        if ($prices->isEmpty()) {
+            return 0;
+        }
+
+        $updated = 0;
+
+        DB::transaction(function () use ($delivery, $prices, $onlyMissing, &$updated): void {
+            foreach ($delivery->items as $item) {
+                if ($onlyMissing && $item->price !== null) {
+                    continue;
+                }
+
+                if (! $prices->has($item->part_id)) {
+                    continue;
+                }
+
+                $unitPrice = (float) $prices[$item->part_id];
+                $totalPrice = round((float) $item->qty * $unitPrice, 4);
+
+                if ($item->price !== null
+                    && abs((float) $item->price - $unitPrice) < 1e-6
+                    && abs((float) ($item->total_price ?? 0) - $totalPrice) < 1e-6) {
+                    continue;
+                }
+
+                $item->update([
+                    'price' => $unitPrice,
+                    'total_price' => $totalPrice,
+                ]);
+                $updated++;
+            }
+        });
+
+        return $updated;
+    }
+
+    /**
+     * Isi harga pengiriman yang masih kosong untuk seluruh DO belum dirilis
+     * milik customer tertentu sesaat setelah harga jual di master disimpan.
+     */
+    public function syncMissingPricesForCustomer(int $customerId): int
+    {
+        $deliveries = Delivery::query()
+            ->where('customer_id', $customerId)
+            ->where('status', '!=', Delivery::STATUS_RELEASED)
+            ->whereHas('items', fn ($q) => $q->whereNull('price'))
+            ->with('items')
+            ->get();
+
+        $totalUpdated = 0;
+        foreach ($deliveries as $delivery) {
+            $totalUpdated += $this->syncPricesFromMaster($delivery, onlyMissing: true);
+        }
+
+        return $totalUpdated;
+    }
+
     /**
      * Pindahkan barang ke area pengiriman dan potong stok sekali.
      *

@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Customer;
 use App\Models\CustomerPrice;
 use App\Models\Part;
+use App\Services\DeliveryService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -119,6 +120,8 @@ class CustomerPriceController extends Controller
                 $saved++;
             }
         });
+
+        app(DeliveryService::class)->syncMissingPricesForCustomer($customerId);
 
         return redirect()
             ->route('customer-prices.index', ['customer_id' => $customerId])

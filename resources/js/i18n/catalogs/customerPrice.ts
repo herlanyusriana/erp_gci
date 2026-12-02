@@ -24,6 +24,7 @@ export default {
         missingTitle: 'Harga belum lengkap',
         missingHint: 'Baris berikut belum punya harga jual untuk customer ini, sehingga invoice tercetak 0.',
         managePrices: 'Atur Harga Jual',
+        syncPrices: 'Perbarui Harga',
     },
     en: {
         title: 'Selling Price per Customer',
@@ -50,6 +51,7 @@ export default {
         missingTitle: 'Price incomplete',
         missingHint: 'The rows below have no selling price for this customer, so the invoice prints 0.',
         managePrices: 'Manage Selling Prices',
+        syncPrices: 'Refresh Prices',
     },
     ko: {
         title: '고객별 판매 단가',
@@ -76,5 +78,6 @@ export default {
         missingTitle: '단가 미입력',
         missingHint: '아래 행은 이 고객의 판매 단가가 없어 인보이스에 0으로 출력됩니다.',
         managePrices: '판매 단가 관리',
+        syncPrices: '단가 새로고침',
     },
 };

@@ -54,6 +54,10 @@ class DeliveryController extends Controller
     {
         Gate::authorize('view', $delivery);
 
+        if (! $delivery->isReleased()) {
+            $this->deliveryService->syncPricesFromMaster($delivery, onlyMissing: true);
+        }
+
         $delivery->load([
             'customer',
             'items.part:id,part_number,part_name,model',
@@ -277,12 +281,35 @@ class DeliveryController extends Controller
         return view('deliveries.surat-jalan', compact('delivery', 'companyName'));
     }
 
+    /** Tarik / perbarui harga jual dari master untuk pengiriman yang belum dirilis. */
+    public function syncPrices(Delivery $delivery): RedirectResponse
+    {
+        Gate::authorize('update', $delivery);
+
+        if ($delivery->isReleased()) {
+            return back()->with('error', __('Harga pengiriman yang sudah dirilis tidak dapat diubah.'));
+        }
+
+        $updated = $this->deliveryService->syncPricesFromMaster($delivery, onlyMissing: false);
+
+        return back()->with(
+            $updated > 0 ? 'success' : 'error',
+            $updated > 0
+                ? __('Harga jual diperbarui untuk :count baris.', ['count' => $updated])
+                : __('Harga jual aktif untuk customer ini belum diatur atau sudah sama.'),
+        );
+    }
+
     /** Invoice — hanya setelah dokumen dirilis. */
     public function printInvoice(Delivery $delivery)
     {
         Gate::authorize('view', $delivery);
 
         abort_unless($delivery->documentsPrintable(), 403, __('Dokumen dicetak setelah OQC lolos.'));
+
+        if (! $delivery->isReleased()) {
+            $this->deliveryService->syncPricesFromMaster($delivery, onlyMissing: true);
+        }
 
         $delivery->load(['customer', 'items.part:id,part_number,part_name,model']);
 

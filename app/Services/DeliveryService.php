@@ -2,13 +2,17 @@
 
 namespace App\Services;
 
+use App\Models\ConfigMaster;
 use App\Models\CustomerPrice;
 use App\Models\Delivery;
+use App\Models\DeliveryItem;
 use App\Models\DeliveryScan;
 use App\Models\Location;
 use App\Models\PartStock;
 use App\Models\ProductionResult;
 use App\Models\Trolley;
+use App\Support\ProductionPeriods;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -937,115 +941,383 @@ class DeliveryService
     }
 
     /**
-     * Satu label pengiriman per part (menggabungkan beberapa scan periode/tag)
-     * dengan daftar No. WO penyusunnya. Bila belum ada scan, diringkas dari
-     * baris rencana supaya pratinjau tidak kosong.
+     * Kartu label pengiriman per Lot Delivery (sequence), maks. 3 part per kartu.
+     * Menggabungkan part yang sama, menyertakan daftar No. WO penyusunnya tanpa
+     * sufiks part/periode, serta membawa Troli No (L/No), Inspection Shift, dan
+     * tanggal produksi. Bila belum ada scan, diringkas dari baris rencana.
      *
      * @return list<array<string, mixed>>
      */
     public function labelEntries(Delivery $delivery): array
     {
+        $delivery->loadMissing(['items.part:id,part_number,part_name,model', 'scans']);
+
+        $trolleyCodes = $delivery->scans
+            ->where('scan_type', DeliveryScan::TYPE_TROLLEY)
+            ->sortBy('id')
+            ->pluck('code')
+            ->map(fn ($code): string => trim((string) $code))
+            ->filter()
+            ->unique()
+            ->values()
+            ->all();
+        $lNo = $trolleyCodes !== [] ? implode(', ', $trolleyCodes) : '—';
+
+        $supplierCode = trim((string) ConfigMaster::getValue('SYSTEM', 'supplier_code', 'GCI'));
+        $supplier = $supplierCode !== '' ? $supplierCode : 'GCI';
+
+        $timezone = (string) ConfigMaster::getValue('SYSTEM', 'timezone', config('app.timezone', 'Asia/Jakarta'));
+        $qcCheckedAt = $delivery->qc_checked_at
+            ?? $delivery->scans->pluck('qc_checked_at')->filter()->sort()->last();
+        $inspectionShift = $qcCheckedAt !== null
+            ? 'Shift '.ProductionPeriods::currentShift(Carbon::parse($qcCheckedAt)->timezone($timezone), $timezone)
+            : '—';
+
+        $deliveryDate = $delivery->delivery_date?->format('d/m/Y') ?? '—';
+
         $scans = $delivery->scans
             ->where('scan_type', DeliveryScan::TYPE_TAG)
             ->filter(fn (DeliveryScan $scan): bool => $scan->part_stock_id !== null)
             ->sortBy('id')
             ->values();
 
-        if ($scans->isEmpty()) {
-            return $delivery->items
-                ->groupBy('part_id')
-                ->map(function (Collection $items): array {
-                    $first = $items->first();
-                    $woNos = $items
-                        ->pluck('tag')
-                        ->map(fn ($tag): string => $this->extractWoNumber((string) $tag))
-                        ->filter()
-                        ->unique()
-                        ->values()
-                        ->all();
-
-                    return [
-                        'tag' => (string) ($first->tag ?? ''),
-                        'wo_no' => implode(', ', $woNos),
-                        'wo_nos' => $woNos,
-                        'part_stock_id' => (int) ($first->part_stock_id ?? 0),
-                        'part_id' => (int) $first->part_id,
-                        'part_number' => $first->part?->part_number,
-                        'part_name' => $first->part?->part_name,
-                        'qty' => round((float) $items->sum('qty'), 4),
-                        'qty_unit' => $first->qty_unit,
-                    ];
-                })
-                ->values()
-                ->all();
-        }
-
-        $stockIds = $scans->pluck('part_stock_id')->unique()->values()->all();
-
-        $stocks = PartStock::query()
-            ->with('part:id,part_number,part_name')
-            ->whereIn('id', $stockIds)
-            ->get()
-            ->keyBy('id');
-
-        $woByStockId = ProductionResult::query()
-            ->whereIn('output_part_stock_id', $stockIds)
-            ->with('workOrder:id,wo_no')
-            ->get(['id', 'work_order_id', 'output_part_stock_id'])
-            ->mapWithKeys(fn (ProductionResult $result): array => [
-                (int) $result->output_part_stock_id => (string) ($result->workOrder?->wo_no ?? ''),
-            ])
-            ->all();
-
-        $plannedUnits = $delivery->items
-            ->pluck('qty_unit', 'part_id')
+        $stockIds = $scans->pluck('part_stock_id')
+            ->merge($delivery->items->pluck('part_stock_id'))
             ->filter()
-            ->all();
-
-        return $scans
-            ->groupBy(fn (DeliveryScan $scan): int => (int) ($stocks[$scan->part_stock_id]?->part_id ?? 0))
-            ->map(function (Collection $group) use ($stocks, $woByStockId, $plannedUnits): array {
-                $firstScan = $group->first();
-                $firstStock = $stocks[$firstScan->part_stock_id] ?? null;
-                $partId = (int) ($firstStock?->part_id ?? 0);
-
-                $woNos = $group
-                    ->map(function (DeliveryScan $scan) use ($stocks, $woByStockId): string {
-                        $wo = trim((string) ($woByStockId[(int) $scan->part_stock_id] ?? ''));
-                        if ($wo !== '') {
-                            return $wo;
-                        }
-
-                        $rawTag = (string) ($stocks[$scan->part_stock_id]?->tag ?? $scan->code);
-
-                        return $this->extractWoNumber($rawTag);
-                    })
-                    ->filter()
-                    ->unique()
-                    ->values()
-                    ->all();
-
-                $rawTags = $group
-                    ->map(fn (DeliveryScan $scan): string => (string) ($stocks[$scan->part_stock_id]?->tag ?? $scan->code))
-                    ->filter()
-                    ->unique()
-                    ->values()
-                    ->all();
-
-                return [
-                    'tag' => $rawTags[0] ?? '',
-                    'wo_no' => implode(', ', $woNos),
-                    'wo_nos' => $woNos,
-                    'part_stock_id' => (int) $firstScan->part_stock_id,
-                    'part_id' => $partId,
-                    'part_number' => $firstStock?->part?->part_number,
-                    'part_name' => $firstStock?->part?->part_name,
-                    'qty' => round((float) $group->sum('qty'), 4),
-                    'qty_unit' => $firstStock?->qty_unit ?? ($plannedUnits[$partId] ?? 'PCS'),
-                ];
-            })
+            ->map(fn ($id): int => (int) $id)
+            ->unique()
             ->values()
             ->all();
+
+        $stocks = $stockIds !== []
+            ? PartStock::query()
+                ->with('part:id,part_number,part_name,model')
+                ->whereIn('id', $stockIds)
+                ->get()
+                ->keyBy('id')
+            : collect();
+
+        $resultsByStockId = $stockIds !== []
+            ? ProductionResult::query()
+                ->whereIn('output_part_stock_id', $stockIds)
+                ->with('workOrder:id,wo_no')
+                ->get(['id', 'work_order_id', 'output_part_stock_id', 'result_date'])
+                ->keyBy('output_part_stock_id')
+            : collect();
+
+        $sortedItems = $delivery->items
+            ->sortBy(fn (DeliveryItem $item): array => [
+                $item->sequence === null ? PHP_INT_MAX : (int) $item->sequence,
+                (int) $item->id,
+            ])
+            ->values();
+
+        $rawRows = $scans->isNotEmpty()
+            ? $this->buildRowsFromScans($sortedItems, $this->buildScannedMetaByPart($scans, $stocks, $resultsByStockId, $sortedItems))
+            : $this->buildRowsFromItems($sortedItems, $stocks, $resultsByStockId);
+
+        if ($rawRows->isEmpty()) {
+            return [];
+        }
+
+        $cards = [];
+
+        $groupedBySequence = $rawRows->groupBy(fn (array $row): string => $row['sequence'] === null ? '__none__' : (string) $row['sequence']);
+
+        foreach ($groupedBySequence as $seqRows) {
+            $seqValue = $seqRows->first()['sequence'];
+
+            $mergedRows = $seqRows
+                ->groupBy('part_id')
+                ->map(function (Collection $partRows): array {
+                    $first = $partRows->first();
+
+                    return [
+                        'sequence' => $first['sequence'],
+                        'part_id' => $first['part_id'],
+                        'part_stock_id' => $first['part_stock_id'],
+                        'tag' => $first['tag'],
+                        'part_number' => $first['part_number'],
+                        'part_name' => $first['part_name'],
+                        'model' => $first['model'],
+                        'qty' => round((float) $partRows->sum('qty'), 4),
+                        'qty_unit' => $first['qty_unit'],
+                        'wo_nos' => $partRows->flatMap(fn (array $row): array => $row['wo_nos'])->filter()->unique()->values()->all(),
+                        'prod_dates' => $partRows->flatMap(fn (array $row): array => $row['prod_dates'])->filter()->unique()->values()->all(),
+                    ];
+                })
+                ->values();
+
+            foreach ($mergedRows->chunk(3) as $chunk) {
+                $cardRows = $chunk->map(fn (array $row): array => [
+                    'part_id' => $row['part_id'],
+                    'part_stock_id' => $row['part_stock_id'],
+                    'tag' => $row['tag'],
+                    'part_number' => $row['part_number'],
+                    'part_name' => $row['part_name'],
+                    'model' => $row['model'],
+                    'qty' => $row['qty'],
+                    'qty_unit' => $row['qty_unit'],
+                    'wo_nos' => $row['wo_nos'],
+                ])->values()->all();
+
+                $firstRow = $cardRows[0];
+                $totalQty = round((float) collect($cardRows)->sum('qty'), 4);
+                $woNos = $chunk->flatMap(fn (array $row): array => $row['wo_nos'])->filter()->unique()->values()->all();
+                $prodDate = $this->formatProductionDate(
+                    $chunk->flatMap(fn (array $row): array => $row['prod_dates'])->filter()->unique()->sort()->values()->all()
+                );
+
+                $names = $chunk->pluck('part_name')->map(fn ($name): string => trim((string) $name))->filter()->unique()->values();
+                $description = $names->isNotEmpty() ? $names->implode(' / ') : '—';
+                $lotDelivery = $seqValue !== null ? 'Seq '.$seqValue : '—';
+
+                $qrPayload = (string) json_encode([
+                    'type' => 'delivery_label',
+                    'delivery_no' => $delivery->delivery_no,
+                    'sequence' => $seqValue,
+                    'l_no' => $trolleyCodes,
+                    'total_qty' => $totalQty,
+                    'wo_nos' => $woNos,
+                    'parts' => collect($cardRows)->map(fn (array $row): array => [
+                        'part_no' => $row['part_number'],
+                        'qty' => $row['qty'],
+                        'model' => $row['model'],
+                        'wo' => $row['wo_nos'],
+                    ])->all(),
+                ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+
+                $cards[] = [
+                    'tag' => $firstRow['tag'],
+                    'wo_no' => implode(', ', $woNos),
+                    'wo_nos' => $woNos,
+                    'part_stock_id' => $firstRow['part_stock_id'],
+                    'part_id' => $firstRow['part_id'],
+                    'part_number' => $firstRow['part_number'],
+                    'part_name' => $firstRow['part_name'],
+                    'model' => $firstRow['model'],
+                    'description' => $description,
+                    'supplier' => $supplier,
+                    'cntr_code' => 'LORRY',
+                    'l_no' => $lNo,
+                    'sequence' => $seqValue,
+                    'lot_delivery' => $lotDelivery,
+                    'inspection_shift' => $inspectionShift,
+                    'production_date' => $prodDate,
+                    'delivery_date' => $deliveryDate,
+                    'qty' => $totalQty,
+                    'qty_unit' => $firstRow['qty_unit'],
+                    'rows' => $cardRows,
+                    'qr_payload' => $qrPayload,
+                ];
+            }
+        }
+
+        return $cards;
+    }
+
+    /**
+     * Ringkasan scan tag FG per part beserta daftar No. WO dan tanggal produksi.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    private function buildScannedMetaByPart(
+        Collection $scans,
+        Collection $stocks,
+        Collection $resultsByStockId,
+        Collection $items,
+    ): array {
+        $plannedUnits = $items->pluck('qty_unit', 'part_id')->filter()->all();
+        $plannedParts = $items->mapWithKeys(fn (DeliveryItem $item): array => [(int) $item->part_id => $item->part])->all();
+
+        $meta = [];
+
+        foreach ($scans->groupBy(fn (DeliveryScan $scan): int => (int) ($stocks->get($scan->part_stock_id)?->part_id ?? 0)) as $partId => $group) {
+            $firstScan = $group->first();
+            $firstStock = $stocks->get($firstScan->part_stock_id);
+            $part = $firstStock?->part ?? ($plannedParts[$partId] ?? null);
+
+            $woNos = $group
+                ->map(fn (DeliveryScan $scan): string => $this->resolveScanWoNo(
+                    $resultsByStockId->get($scan->part_stock_id),
+                    (string) ($stocks->get($scan->part_stock_id)?->tag ?? $scan->code)
+                ))
+                ->filter()
+                ->unique()
+                ->values()
+                ->all();
+
+            $prodDates = $group
+                ->map(fn (DeliveryScan $scan): ?string => $this->resolveStockProductionDate(
+                    $resultsByStockId->get($scan->part_stock_id),
+                    $stocks->get($scan->part_stock_id),
+                    $scan->scanned_at
+                ))
+                ->filter()
+                ->unique()
+                ->values()
+                ->all();
+
+            $rawTags = $group
+                ->map(fn (DeliveryScan $scan): string => (string) ($stocks->get($scan->part_stock_id)?->tag ?? $scan->code))
+                ->filter()
+                ->unique()
+                ->values()
+                ->all();
+
+            $meta[(int) $partId] = [
+                'part_id' => (int) $partId,
+                'part_stock_id' => (int) $firstScan->part_stock_id,
+                'tag' => $rawTags[0] ?? '',
+                'part_number' => $part?->part_number,
+                'part_name' => $part?->part_name,
+                'model' => $part?->model,
+                'scanned_qty' => round((float) $group->sum('qty'), 4),
+                'qty_unit' => (string) ($firstStock?->qty_unit ?? ($plannedUnits[$partId] ?? 'PCS')),
+                'wo_nos' => $woNos,
+                'prod_dates' => $prodDates,
+            ];
+        }
+
+        return $meta;
+    }
+
+    /**
+     * Petakan hasil scan ke urutan sequence rencana pengiriman agar tiap kartu
+     * mengikuti Lot Delivery (Seq) sekaligus membagi qty bila part sama muncul
+     * di lebih dari satu sequence.
+     *
+     * @param  array<int, array<string, mixed>>  $scannedMetaByPart
+     */
+    private function buildRowsFromScans(Collection $sortedItems, array $scannedMetaByPart): Collection
+    {
+        $remainingQty = [];
+        foreach ($scannedMetaByPart as $partId => $entry) {
+            $remainingQty[$partId] = (float) $entry['scanned_qty'];
+        }
+
+        $occurrenceCount = $sortedItems
+            ->groupBy('part_id')
+            ->map(fn (Collection $group): int => $group->count())
+            ->all();
+        $seenCount = [];
+
+        $rows = collect();
+
+        foreach ($sortedItems as $item) {
+            $partId = (int) $item->part_id;
+            if (! isset($scannedMetaByPart[$partId])) {
+                continue;
+            }
+
+            $seenCount[$partId] = ($seenCount[$partId] ?? 0) + 1;
+            $isLastOccurrence = $seenCount[$partId] >= ($occurrenceCount[$partId] ?? 1);
+            $available = (float) ($remainingQty[$partId] ?? 0.0);
+            if ($available <= 0.0) {
+                continue;
+            }
+
+            $allocated = $isLastOccurrence ? $available : min((float) $item->qty, $available);
+            $allocated = round($allocated, 4);
+            if ($allocated <= 0.0) {
+                continue;
+            }
+
+            $remainingQty[$partId] = round(max(0.0, $available - $allocated), 4);
+            $entry = $scannedMetaByPart[$partId];
+
+            $rows->push([
+                'sequence' => $item->sequence !== null ? (int) $item->sequence : null,
+                'part_id' => $partId,
+                'part_stock_id' => $entry['part_stock_id'],
+                'tag' => $entry['tag'],
+                'part_number' => $item->part?->part_number ?? $entry['part_number'],
+                'part_name' => $item->part?->part_name ?? $entry['part_name'],
+                'model' => $item->part?->model ?? $entry['model'],
+                'qty' => $allocated,
+                'qty_unit' => $entry['qty_unit'] ?: ($item->qty_unit ?: 'PCS'),
+                'wo_nos' => $entry['wo_nos'],
+                'prod_dates' => $entry['prod_dates'],
+            ]);
+        }
+
+        foreach ($remainingQty as $partId => $leftover) {
+            if ($leftover <= 0.0) {
+                continue;
+            }
+            $entry = $scannedMetaByPart[$partId];
+            $rows->push([
+                'sequence' => null,
+                'part_id' => $partId,
+                'part_stock_id' => $entry['part_stock_id'],
+                'tag' => $entry['tag'],
+                'part_number' => $entry['part_number'],
+                'part_name' => $entry['part_name'],
+                'model' => $entry['model'],
+                'qty' => round($leftover, 4),
+                'qty_unit' => $entry['qty_unit'],
+                'wo_nos' => $entry['wo_nos'],
+                'prod_dates' => $entry['prod_dates'],
+            ]);
+        }
+
+        return $rows;
+    }
+
+    /** Fallback baris label dari rencana pengiriman ketika belum ada scan tag. */
+    private function buildRowsFromItems(Collection $sortedItems, Collection $stocks, Collection $resultsByStockId): Collection
+    {
+        return $sortedItems->map(function (DeliveryItem $item) use ($stocks, $resultsByStockId): array {
+            $stock = $item->part_stock_id !== null ? $stocks->get($item->part_stock_id) : null;
+            $result = $item->part_stock_id !== null ? $resultsByStockId->get($item->part_stock_id) : null;
+            $woNo = $this->resolveScanWoNo($result, (string) ($item->tag ?? $stock?->tag ?? ''));
+            $prodDate = $this->resolveStockProductionDate($result, $stock, null);
+
+            return [
+                'sequence' => $item->sequence !== null ? (int) $item->sequence : null,
+                'part_id' => (int) $item->part_id,
+                'part_stock_id' => (int) ($item->part_stock_id ?? 0),
+                'tag' => (string) ($item->tag ?? ''),
+                'part_number' => $item->part?->part_number ?? $stock?->part?->part_number,
+                'part_name' => $item->part?->part_name ?? $stock?->part?->part_name,
+                'model' => $item->part?->model ?? $stock?->part?->model,
+                'qty' => round((float) $item->qty, 4),
+                'qty_unit' => (string) ($item->qty_unit ?: 'PCS'),
+                'wo_nos' => $woNo !== '' ? [$woNo] : [],
+                'prod_dates' => $prodDate !== null ? [$prodDate] : [],
+            ];
+        });
+    }
+
+    private function resolveScanWoNo(?ProductionResult $result, string $rawTag): string
+    {
+        $wo = trim((string) ($result?->workOrder?->wo_no ?? ''));
+
+        return $wo !== '' ? $wo : $this->extractWoNumber($rawTag);
+    }
+
+    private function resolveStockProductionDate(?ProductionResult $result, ?PartStock $stock, mixed $fallbackAt): ?string
+    {
+        $dateValue = $result?->result_date ?? $stock?->received_at ?? $fallbackAt;
+
+        return $dateValue !== null ? Carbon::parse($dateValue)->toDateString() : null;
+    }
+
+    /** @param  list<string>  $dates */
+    private function formatProductionDate(array $dates): string
+    {
+        if ($dates === []) {
+            return '—';
+        }
+
+        $first = Carbon::parse($dates[0])->format('d/m/Y');
+        if (count($dates) === 1) {
+            return $first;
+        }
+
+        $last = Carbon::parse($dates[count($dates) - 1])->format('d/m/Y');
+
+        return $first === $last ? $first : $first.' - '.$last;
     }
 
     private function extractWoNumber(string $rawTag): string

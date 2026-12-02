@@ -650,6 +650,139 @@ class DeliveryTest extends TestCase
             ->assertDontSee('LABEL 2 /');
     }
 
+    public function test_delivery_label_groups_lot_delivery_with_lorry_fields_and_a4_paper_mode(): void
+    {
+        $baseFg = $this->fgPart();
+
+        $fg1 = Part::create([
+            'part_number' => 'AHF73710101-'.uniqid(),
+            'part_name' => 'REINFORCE ASSY',
+            'model' => 'VT 6.7',
+            'part_type_id' => $baseFg->part_type_id,
+            'uom_id' => $baseFg->uom_id,
+            'is_active' => true,
+        ]);
+
+        $fg2 = Part::create([
+            'part_number' => 'AHF73710102-'.uniqid(),
+            'part_name' => 'REINFORCE ASSY',
+            'model' => 'VT 6.7',
+            'part_type_id' => $baseFg->part_type_id,
+            'uom_id' => $baseFg->uom_id,
+            'is_active' => true,
+        ]);
+
+        $wo1 = WorkOrder::create([
+            'wo_no' => 'WO-LOR1-'.uniqid(),
+            'part_id' => $fg1->id,
+            'qty' => 350,
+            'status' => 'in_progress',
+        ]);
+
+        $wo2 = WorkOrder::create([
+            'wo_no' => 'WO-LOR2-'.uniqid(),
+            'part_id' => $fg2->id,
+            'qty' => 350,
+            'status' => 'in_progress',
+        ]);
+
+        $stock1 = PartStock::create([
+            'part_id' => $fg1->id,
+            'tag' => $wo1->wo_no.'#'.$fg1->part_number.'#R1',
+            'qty' => 350,
+            'qty_unit' => 'PCS',
+            'location_code' => $this->machineLocation->code,
+            'received_at' => '2026-11-30',
+        ]);
+
+        $stock2 = PartStock::create([
+            'part_id' => $fg2->id,
+            'tag' => $wo2->wo_no.'#'.$fg2->part_number.'#R2',
+            'qty' => 350,
+            'qty_unit' => 'PCS',
+            'location_code' => $this->machineLocation->code,
+            'received_at' => '2026-12-01',
+        ]);
+
+        ProductionResult::create([
+            'work_order_id' => $wo1->id,
+            'parent_part_id' => $fg1->id,
+            'result_date' => '2026-11-30',
+            'shift' => '1',
+            'period_start' => '07:30',
+            'period_end' => '08:30',
+            'qty_good' => 350,
+            'qty_reject' => 0,
+            'uom' => 'PCS',
+            'output_part_stock_id' => $stock1->id,
+        ]);
+
+        ProductionResult::create([
+            'work_order_id' => $wo2->id,
+            'parent_part_id' => $fg2->id,
+            'result_date' => '2026-12-01',
+            'shift' => '1',
+            'period_start' => '08:30',
+            'period_end' => '09:30',
+            'qty_good' => 350,
+            'qty_reject' => 0,
+            'uom' => 'PCS',
+            'output_part_stock_id' => $stock2->id,
+        ]);
+
+        $delivery = Delivery::create([
+            'delivery_no' => Delivery::generateDeliveryNo(now()),
+            'customer_id' => $this->customer->id,
+            'delivery_date' => '2026-12-02',
+            'status' => Delivery::STATUS_DRAFT,
+            'created_by' => $this->admin->id,
+        ]);
+
+        DeliveryItem::create([
+            'delivery_id' => $delivery->id,
+            'part_id' => $fg1->id,
+            'qty' => 350,
+            'qty_unit' => 'PCS',
+            'sequence' => 1,
+            'is_picked' => false,
+        ]);
+
+        DeliveryItem::create([
+            'delivery_id' => $delivery->id,
+            'part_id' => $fg2->id,
+            'qty' => 350,
+            'qty_unit' => 'PCS',
+            'sequence' => 1,
+            'is_picked' => false,
+        ]);
+
+        $this->post(route('deliveries.scan', $delivery), ['code' => 'TRL-1'])->assertRedirect();
+        $this->post(route('deliveries.scan', $delivery), ['code' => (string) $stock1->tag])->assertRedirect();
+        $this->post(route('deliveries.scan', $delivery), ['code' => (string) $stock2->tag])->assertRedirect();
+
+        $this->passOqc($delivery);
+
+        $this->get(route('deliveries.label', ['delivery' => $delivery, 'paper' => 'a4', 'line' => 'R2']))
+            ->assertOk()
+            ->assertSee('paper-a4')
+            ->assertSee('R2')
+            ->assertSee('REINFORCE ASSY')
+            ->assertSee('700')
+            ->assertSee($fg1->part_number)
+            ->assertSee($fg2->part_number)
+            ->assertSee('350')
+            ->assertSee('VT 6.7')
+            ->assertSee('LORRY')
+            ->assertSee('TRL-1')
+            ->assertSee('Seq 1')
+            ->assertSee('Shift ')
+            ->assertSee('30/11/2026 - 01/12/2026')
+            ->assertSee('02/12/2026')
+            ->assertSee($wo1->wo_no.', '.$wo2->wo_no)
+            ->assertSee('LABEL 1 / 1')
+            ->assertDontSee('LABEL 2 /');
+    }
+
     public function test_creating_a_picking_requires_permission(): void
     {
         // QC boleh melihat daftar, tetapi tidak boleh membuat picking/pengiriman.

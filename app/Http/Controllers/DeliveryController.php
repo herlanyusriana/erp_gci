@@ -249,8 +249,8 @@ class DeliveryController extends Controller
         return back()->with('success', __('Outgoing tercatat. Stok sudah berkurang.'));
     }
 
-    /** Label pengiriman per tag FG: dicetak setelah barang di area pengiriman. */
-    public function printLabel(Delivery $delivery)
+    /** Label pengiriman per Lot Delivery (Lorry / Troli): mendukung kertas stiker & A4. */
+    public function printLabel(Request $request, Delivery $delivery)
     {
         Gate::authorize('view', $delivery);
 
@@ -259,11 +259,16 @@ class DeliveryController extends Controller
         $delivery->load(['customer', 'items.part:id,part_number,part_name,model', 'scans']);
 
         $companyName = (string) ConfigMaster::getValue('SYSTEM', 'company_name', 'PT. GEUM CHEON INDO');
+        $paper = $request->string('paper')->toString();
 
         return view('deliveries.label', [
             'delivery' => $delivery,
             'companyName' => $companyName,
             'labels' => $this->deliveryService->labelEntries($delivery),
+            'paper' => in_array($paper, ['sticker', 'a4'], true) ? $paper : 'sticker',
+            'lineOverride' => trim($request->string('line')->toString()),
+            'cntrOverride' => trim($request->string('cntr_code')->toString()),
+            'descriptionOverride' => trim($request->string('description')->toString()),
         ]);
     }
 

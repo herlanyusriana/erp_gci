@@ -66,4 +66,21 @@ class LauncherTest extends TestCase
             ->assertOk()
             ->assertInertia(fn (Assert $page) => $page->component('Incoming/Stock/Index'));
     }
+
+    public function test_print_label_wip_fg_shortcuts_exist_in_launcher_outgoing_and_wip_inventory(): void
+    {
+        $launcher = file_get_contents(resource_path('js/Pages/Launcher.vue'));
+        $outgoingLauncher = file_get_contents(resource_path('js/Pages/Outgoing/ModuleLauncher.vue'));
+        $wipInventory = file_get_contents(resource_path('js/Pages/Production/Receipt/Index.vue'));
+
+        $this->assertStringContainsString("href: '/production-labels'", $launcher);
+        $this->assertStringContainsString("route('production-labels.index')", $outgoingLauncher);
+        $this->assertStringContainsString("route('production-labels.index')", $wipInventory);
+        $this->assertTrue(Route::has('production-labels.index'));
+
+        $this->actingAs($this->admin())
+            ->get(route('production-labels.index'))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page->component('Production/Label/Index'));
+    }
 }

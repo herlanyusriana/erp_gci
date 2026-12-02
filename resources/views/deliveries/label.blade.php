@@ -29,6 +29,7 @@
         .field .k { width: 26mm; flex-shrink: 0; font-size: 7pt; font-weight: 700; text-transform: uppercase; letter-spacing: 0.4px; color: #333; }
         .field .v { font-size: 10pt; font-weight: 800; text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         .field.part .v { font-size: 12pt; }
+        .field.wo .v { font-size: 9.5pt; white-space: normal; line-height: 1.15; word-break: break-word; }
 
         .side { width: 38%; display: flex; flex-direction: column; }
         .qr-box { height: 48mm; display: flex; align-items: center; justify-content: center; border-bottom: 2px solid #000; padding: 2mm; }
@@ -61,9 +62,9 @@
                             <span class="k">Part Name</span>
                             <span class="v">{{ $item['part_name'] ?? '-' }}</span>
                         </div>
-                        <div class="field">
-                            <span class="k">Tag</span>
-                            <span class="v">{{ $item['tag'] !== '' ? $item['tag'] : '-' }}</span>
+                        <div class="field wo">
+                            <span class="k">No. WO</span>
+                            <span class="v">{{ ($item['wo_no'] ?? '') !== '' ? $item['wo_no'] : '-' }}</span>
                         </div>
                         <div class="field">
                             <span class="k">Customer</span>
@@ -85,7 +86,7 @@
                             'delivery_id' => (int) $delivery->id,
                             'delivery_no' => (string) $delivery->delivery_no,
                             'part_stock_id' => (int) $item['part_stock_id'],
-                            'tag' => (string) $item['tag'],
+                            'wo_nos' => $item['wo_nos'] ?? [],
                             'part_id' => (int) $item['part_id'],
                             'qty' => (float) $item['qty'],
                         ]), 340, 0) !!}</div>

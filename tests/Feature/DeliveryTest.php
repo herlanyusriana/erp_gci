@@ -10,8 +10,10 @@ use App\Models\Location;
 use App\Models\Machine;
 use App\Models\Part;
 use App\Models\PartStock;
+use App\Models\ProductionResult;
 use App\Models\Trolley;
 use App\Models\User;
+use App\Models\WorkOrder;
 use App\Services\DeliveryService;
 use App\Services\WipInventoryService;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
@@ -563,6 +565,89 @@ class DeliveryTest extends TestCase
             ->assertSee('LABEL PENGIRIMAN')
             ->assertSee($tag)
             ->assertSee($delivery->delivery_no);
+    }
+
+    public function test_delivery_label_combines_same_part_into_one_card_with_multiple_wo_numbers_only(): void
+    {
+        $fg = $this->fgPart();
+
+        $wo1 = WorkOrder::create([
+            'wo_no' => 'WO-LBL1-'.uniqid(),
+            'part_id' => $fg->id,
+            'qty' => 300,
+            'status' => 'in_progress',
+        ]);
+        $wo2 = WorkOrder::create([
+            'wo_no' => 'WO-LBL2-'.uniqid(),
+            'part_id' => $fg->id,
+            'qty' => 100,
+            'status' => 'in_progress',
+        ]);
+
+        $tagR19 = $wo1->wo_no.'#'.$fg->part_number.'#R19';
+        $tagR20 = $wo1->wo_no.'#'.$fg->part_number.'#R20';
+        $tagR21 = $wo2->wo_no.'#'.$fg->part_number.'#R21';
+
+        $stock1 = $this->fgStock($tagR19, 120);
+        $stock2 = $this->fgStock($tagR20, 80);
+        $stock3 = $this->fgStock($tagR21, 20);
+
+        ProductionResult::create([
+            'work_order_id' => $wo1->id,
+            'parent_part_id' => $fg->id,
+            'result_date' => now()->toDateString(),
+            'shift' => '1',
+            'period_start' => '07:30',
+            'period_end' => '08:30',
+            'qty_good' => 120,
+            'qty_reject' => 0,
+            'uom' => 'PCS',
+            'output_part_stock_id' => $stock1->id,
+        ]);
+        ProductionResult::create([
+            'work_order_id' => $wo1->id,
+            'parent_part_id' => $fg->id,
+            'result_date' => now()->toDateString(),
+            'shift' => '1',
+            'period_start' => '08:30',
+            'period_end' => '09:30',
+            'qty_good' => 80,
+            'qty_reject' => 0,
+            'uom' => 'PCS',
+            'output_part_stock_id' => $stock2->id,
+        ]);
+        ProductionResult::create([
+            'work_order_id' => $wo2->id,
+            'parent_part_id' => $fg->id,
+            'result_date' => now()->toDateString(),
+            'shift' => '1',
+            'period_start' => '09:30',
+            'period_end' => '10:30',
+            'qty_good' => 20,
+            'qty_reject' => 0,
+            'uom' => 'PCS',
+            'output_part_stock_id' => $stock3->id,
+        ]);
+
+        $delivery = $this->makeDelivery($stock1, 220);
+
+        $this->post(route('deliveries.scan', $delivery), ['code' => 'TRL-1'])->assertRedirect();
+        $this->post(route('deliveries.scan', $delivery), ['code' => $tagR19])->assertRedirect();
+        $this->post(route('deliveries.scan', $delivery), ['code' => $tagR20])->assertRedirect();
+        $this->post(route('deliveries.scan', $delivery), ['code' => $tagR21])->assertRedirect();
+
+        $this->assertSame(Delivery::STATUS_PICKED, $delivery->fresh()->status);
+
+        $this->get(route('deliveries.label', $delivery))
+            ->assertOk()
+            ->assertSee('No. WO')
+            ->assertSee($wo1->wo_no.', '.$wo2->wo_no)
+            ->assertDontSee('#R19')
+            ->assertDontSee('#R20')
+            ->assertDontSee('#R21')
+            ->assertSee('220')
+            ->assertSee('LABEL 1 / 1')
+            ->assertDontSee('LABEL 2 /');
     }
 
     public function test_creating_a_picking_requires_permission(): void

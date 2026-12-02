@@ -937,8 +937,9 @@ class DeliveryService
     }
 
     /**
-     * Satu label fisik per tag yang dipindai; bila belum ada scan, label
-     * dicetak dari baris rencana supaya dokumen tidak kosong.
+     * Satu label pengiriman per part (menggabungkan beberapa scan periode/tag)
+     * dengan daftar No. WO penyusunnya. Bila belum ada scan, diringkas dari
+     * baris rencana supaya pratinjau tidak kosong.
      *
      * @return list<array<string, mixed>>
      */
@@ -946,42 +947,119 @@ class DeliveryService
     {
         $scans = $delivery->scans
             ->where('scan_type', DeliveryScan::TYPE_TAG)
-            ->filter(fn (DeliveryScan $scan): bool => $scan->part_stock_id !== null);
+            ->filter(fn (DeliveryScan $scan): bool => $scan->part_stock_id !== null)
+            ->sortBy('id')
+            ->values();
 
         if ($scans->isEmpty()) {
-            return $delivery->items->map(fn ($item): array => [
-                'tag' => (string) ($item->tag ?? ''),
-                'part_stock_id' => (int) ($item->part_stock_id ?? 0),
-                'part_id' => (int) $item->part_id,
-                'part_number' => $item->part?->part_number,
-                'part_name' => $item->part?->part_name,
-                'qty' => round((float) $item->qty, 4),
-                'qty_unit' => $item->qty_unit,
-            ])->values()->all();
+            return $delivery->items
+                ->groupBy('part_id')
+                ->map(function (Collection $items): array {
+                    $first = $items->first();
+                    $woNos = $items
+                        ->pluck('tag')
+                        ->map(fn ($tag): string => $this->extractWoNumber((string) $tag))
+                        ->filter()
+                        ->unique()
+                        ->values()
+                        ->all();
+
+                    return [
+                        'tag' => (string) ($first->tag ?? ''),
+                        'wo_no' => implode(', ', $woNos),
+                        'wo_nos' => $woNos,
+                        'part_stock_id' => (int) ($first->part_stock_id ?? 0),
+                        'part_id' => (int) $first->part_id,
+                        'part_number' => $first->part?->part_number,
+                        'part_name' => $first->part?->part_name,
+                        'qty' => round((float) $items->sum('qty'), 4),
+                        'qty_unit' => $first->qty_unit,
+                    ];
+                })
+                ->values()
+                ->all();
         }
+
+        $stockIds = $scans->pluck('part_stock_id')->unique()->values()->all();
 
         $stocks = PartStock::query()
             ->with('part:id,part_number,part_name')
-            ->whereIn('id', $scans->pluck('part_stock_id')->unique())
+            ->whereIn('id', $stockIds)
             ->get()
             ->keyBy('id');
 
+        $woByStockId = ProductionResult::query()
+            ->whereIn('output_part_stock_id', $stockIds)
+            ->with('workOrder:id,wo_no')
+            ->get(['id', 'work_order_id', 'output_part_stock_id'])
+            ->mapWithKeys(fn (ProductionResult $result): array => [
+                (int) $result->output_part_stock_id => (string) ($result->workOrder?->wo_no ?? ''),
+            ])
+            ->all();
+
+        $plannedUnits = $delivery->items
+            ->pluck('qty_unit', 'part_id')
+            ->filter()
+            ->all();
+
         return $scans
-            ->map(function (DeliveryScan $scan) use ($stocks): array {
-                $stock = $stocks[$scan->part_stock_id] ?? null;
+            ->groupBy(fn (DeliveryScan $scan): int => (int) ($stocks[$scan->part_stock_id]?->part_id ?? 0))
+            ->map(function (Collection $group) use ($stocks, $woByStockId, $plannedUnits): array {
+                $firstScan = $group->first();
+                $firstStock = $stocks[$firstScan->part_stock_id] ?? null;
+                $partId = (int) ($firstStock?->part_id ?? 0);
+
+                $woNos = $group
+                    ->map(function (DeliveryScan $scan) use ($stocks, $woByStockId): string {
+                        $wo = trim((string) ($woByStockId[(int) $scan->part_stock_id] ?? ''));
+                        if ($wo !== '') {
+                            return $wo;
+                        }
+
+                        $rawTag = (string) ($stocks[$scan->part_stock_id]?->tag ?? $scan->code);
+
+                        return $this->extractWoNumber($rawTag);
+                    })
+                    ->filter()
+                    ->unique()
+                    ->values()
+                    ->all();
+
+                $rawTags = $group
+                    ->map(fn (DeliveryScan $scan): string => (string) ($stocks[$scan->part_stock_id]?->tag ?? $scan->code))
+                    ->filter()
+                    ->unique()
+                    ->values()
+                    ->all();
 
                 return [
-                    'tag' => (string) ($stock?->tag ?? $scan->code),
-                    'part_stock_id' => (int) $scan->part_stock_id,
-                    'part_id' => (int) ($stock?->part_id ?? 0),
-                    'part_number' => $stock?->part?->part_number,
-                    'part_name' => $stock?->part?->part_name,
-                    'qty' => round((float) $scan->qty, 4),
-                    'qty_unit' => $stock?->qty_unit,
+                    'tag' => $rawTags[0] ?? '',
+                    'wo_no' => implode(', ', $woNos),
+                    'wo_nos' => $woNos,
+                    'part_stock_id' => (int) $firstScan->part_stock_id,
+                    'part_id' => $partId,
+                    'part_number' => $firstStock?->part?->part_number,
+                    'part_name' => $firstStock?->part?->part_name,
+                    'qty' => round((float) $group->sum('qty'), 4),
+                    'qty_unit' => $firstStock?->qty_unit ?? ($plannedUnits[$partId] ?? 'PCS'),
                 ];
             })
             ->values()
             ->all();
+    }
+
+    private function extractWoNumber(string $rawTag): string
+    {
+        $trimmed = trim($rawTag);
+        if ($trimmed === '') {
+            return '';
+        }
+
+        if (str_contains($trimmed, '#')) {
+            return trim((string) strstr($trimmed, '#', true));
+        }
+
+        return $trimmed;
     }
 
     /**

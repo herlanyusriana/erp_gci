@@ -392,4 +392,200 @@ class ProductionLabelQueueTest extends TestCase
             ->assertDontSee('INV-OPP-9')
             ->assertDontSee('TAG-OPP-9');
     }
+
+    public function test_deferring_below_capacity_saves_carry_over_without_printing_and_survives_reprint(): void
+    {
+        $p1 = $this->makeResult(40, 0);
+        $p2 = $this->makeResult(60, 0);
+        $p3 = $this->makeResult(50, 0);
+
+        $this->post(route('production-labels.defer'), [
+            'result_ids' => [$p1->id],
+            'packing_type' => 'BOX',
+            'packing_qty' => 100,
+        ])->assertRedirect();
+
+        $p1->refresh();
+        $this->assertEqualsWithDelta(40.0, (float) $p1->label_carried_over_qty, 0.001);
+        $this->assertSame('pending', $p1->label_status);
+
+        // Hanya periode pending pertama berikutnya (P2) yang mendapat pratinjau carry-over, bukan P3.
+        $this->get(route('production-labels.index'))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->has('rows', 3)
+                ->where('rows.1.id', $p2->id)
+                ->where('rows.1.carry_over_in', 40)
+                ->where('rows.2.id', $p3->id)
+                ->where('rows.2.carry_over_in', 0));
+
+        // Cetak P2 menyerap sisa P1 (40 + 60 = 100 PCS -> 1 box pas) & mengubah P1 jadi printed.
+        $this->get(route('production-labels.print', [
+            'result' => $p2,
+            'kind' => 'good',
+            'packing_type' => 'BOX',
+            'packing_qty' => 100,
+        ]))
+            ->assertOk()
+            ->assertSee('LABEL 1 / 1')
+            ->assertDontSee('LABEL 2 /')
+            ->assertSee('100')
+            ->assertSee('2 PERIODE');
+
+        $this->assertEqualsWithDelta(0.0, (float) $p1->fresh()->label_carried_over_qty, 0.001);
+        $this->assertSame('printed', $p1->fresh()->label_status);
+        $this->assertSame('printed', $p2->fresh()->label_status);
+        $this->assertEqualsWithDelta(40.0, (float) $p2->fresh()->label_carry_over_qty_in, 0.001);
+        $this->assertSame([$p1->id, $p2->id], $p2->fresh()->label_source_result_ids);
+
+        // Cetak ulang P2 tetap menjaga angka 100 (carry-over tidak hilang).
+        $this->get(route('production-labels.print', [
+            'result' => $p2,
+            'kind' => 'good',
+            'packing_type' => 'BOX',
+            'packing_qty' => 100,
+        ]))
+            ->assertOk()
+            ->assertSee('LABEL 1 / 1')
+            ->assertSee('100');
+    }
+
+    public function test_batch_printing_combines_fg_periods_across_dates_and_defers_remainder(): void
+    {
+        $yesterday = now()->subDay()->toDateString();
+        $today = now()->toDateString();
+
+        $r1 = ProductionResult::create([
+            'work_order_id' => $this->wo->id,
+            'parent_part_id' => $this->wo->part_id,
+            'result_date' => $yesterday,
+            'shift' => '3',
+            'period_start' => '23:30',
+            'period_end' => '00:30',
+            'label_status' => 'pending',
+            'qty_good' => 40,
+            'qty_reject' => 0,
+            'uom' => 'PCS',
+        ]);
+        $r2 = ProductionResult::create([
+            'work_order_id' => $this->wo->id,
+            'parent_part_id' => $this->wo->part_id,
+            'result_date' => $today,
+            'shift' => '1',
+            'period_start' => '07:30',
+            'period_end' => '08:30',
+            'label_status' => 'pending',
+            'qty_good' => 60,
+            'qty_reject' => 0,
+            'uom' => 'PCS',
+        ]);
+        $r3 = ProductionResult::create([
+            'work_order_id' => $this->wo->id,
+            'parent_part_id' => $this->wo->part_id,
+            'result_date' => $today,
+            'shift' => '1',
+            'period_start' => '08:30',
+            'period_end' => '09:30',
+            'label_status' => 'pending',
+            'qty_good' => 30,
+            'qty_reject' => 0,
+            'uom' => 'PCS',
+        ]);
+
+        // Rentang tanggal from-to + filter FG menampilkan ketiga periode lintas hari.
+        $this->get(route('production-labels.index', [
+            'from' => $yesterday,
+            'to' => $today,
+            'part_type' => 'FG',
+        ]))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page->has('rows', 3));
+
+        // Gabung 40 + 60 + 30 = 130 PCS @ 100, tunda sisa 30 -> 1 label @ 100 PCS.
+        $this->get(route('production-labels.print-batch', [
+            'result_ids' => "{$r1->id},{$r2->id},{$r3->id}",
+            'packing_type' => 'BOX',
+            'packing_qty' => 100,
+            'defer_remainder' => true,
+        ]))
+            ->assertOk()
+            ->assertSee('LABEL FINISH GOOD')
+            ->assertSee('LABEL 1 / 1')
+            ->assertSee('3 PERIODE')
+            ->assertSee('100');
+
+        $this->assertSame('printed', $r1->fresh()->label_status);
+        $this->assertSame('printed', $r2->fresh()->label_status);
+        $this->assertSame('printed', $r3->fresh()->label_status);
+        $this->assertEqualsWithDelta(0.0, (float) $r1->fresh()->label_carried_over_qty, 0.001);
+        $this->assertEqualsWithDelta(0.0, (float) $r2->fresh()->label_carried_over_qty, 0.001);
+        $this->assertEqualsWithDelta(30.0, (float) $r3->fresh()->label_carried_over_qty, 0.001);
+        $this->assertSame([$r1->id, $r2->id, $r3->id], $r3->fresh()->label_source_result_ids);
+    }
+
+    public function test_batch_print_of_partial_printed_carry_over_uses_remaining_qty_only(): void
+    {
+        $r1 = ProductionResult::create([
+            'work_order_id' => $this->wo->id,
+            'parent_part_id' => $this->wo->part_id,
+            'result_date' => now()->toDateString(),
+            'shift' => '1',
+            'period_start' => '07:30',
+            'period_end' => '08:30',
+            'label_status' => 'printed',
+            'label_carried_over_qty' => 52,
+            'qty_good' => 352,
+            'qty_reject' => 0,
+            'uom' => 'PCS',
+        ]);
+        $r2 = ProductionResult::create([
+            'work_order_id' => $this->wo->id,
+            'parent_part_id' => $this->wo->part_id,
+            'result_date' => now()->toDateString(),
+            'shift' => '1',
+            'period_start' => '08:30',
+            'period_end' => '09:30',
+            'label_status' => 'pending',
+            'qty_good' => 48,
+            'qty_reject' => 0,
+            'uom' => 'PCS',
+        ]);
+
+        // R1 (printed, sisa 52) + R2 (48) = 100 PCS -> 1 label, bukan 400 PCS.
+        $this->get(route('production-labels.print-batch', [
+            'result_ids' => "{$r1->id},{$r2->id}",
+            'packing_type' => 'BOX',
+            'packing_qty' => 100,
+        ]))
+            ->assertOk()
+            ->assertSee('LABEL 1 / 1')
+            ->assertDontSee('LABEL 2 /')
+            ->assertSee('100');
+
+        $this->assertEqualsWithDelta(0.0, (float) $r1->fresh()->label_carried_over_qty, 0.001);
+        $this->assertSame('printed', $r2->fresh()->label_status);
+    }
+
+    public function test_batch_print_rejects_mixing_different_parts(): void
+    {
+        $wip = $this->makeResult(40, 0);
+        $fg = ProductionResult::create([
+            'work_order_id' => $this->wo->id,
+            'parent_part_id' => $this->wo->part_id,
+            'result_date' => now()->toDateString(),
+            'shift' => '1',
+            'period_start' => '08:30',
+            'period_end' => '09:30',
+            'label_status' => 'pending',
+            'qty_good' => 60,
+            'qty_reject' => 0,
+            'uom' => 'PCS',
+        ]);
+
+        $this->get(route('production-labels.print-batch', [
+            'result_ids' => "{$wip->id},{$fg->id}",
+            'packing_type' => 'BOX',
+            'packing_qty' => 100,
+        ]))->assertSessionHasErrors('result_ids');
+    }
 }

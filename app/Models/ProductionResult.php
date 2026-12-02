@@ -16,6 +16,7 @@ class ProductionResult extends Model
         'result_date', 'shift', 'qty_good', 'qty_reject', 'uom',
         'period_start', 'period_end', 'is_backfilled', 'label_status',
         'label_carried_over_qty', 'label_carry_over_source_id',
+        'label_carry_over_qty_in', 'label_source_result_ids',
         'reported_by', 'operator_name', 'notes', 'created_by', 'updated_by',
         'output_part_stock_id', 'reversed_by', 'idempotency_key',
     ];
@@ -25,6 +26,8 @@ class ProductionResult extends Model
         'qty_good' => 'float',
         'qty_reject' => 'float',
         'label_carried_over_qty' => 'float',
+        'label_carry_over_qty_in' => 'float',
+        'label_source_result_ids' => 'array',
         'is_backfilled' => 'boolean',
     ];
 

@@ -116,7 +116,7 @@
                         <div class="field">
                             <span class="k">Date / Shift</span>
                             <span class="v">
-                                {{ $resultDate ?? '-' }} / {{ $shift ?? '-' }}
+                                {{ $resultDate ?? '-' }} / {{ $shift ?? '-' }}@if (!empty($periodCount) && $periodCount > 1) · {{ $periodCount }} PERIODE @endif
                                 @if (!empty($isBackfilled)) · SUSULAN @endif
                             </span>
                         </div>

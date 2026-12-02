@@ -8,8 +8,10 @@ use App\Models\Location;
 use App\Models\Part;
 use App\Models\PartStock;
 use App\Models\PickingList;
+use App\Models\ProductionResult;
 use App\Models\Trolley;
 use App\Models\User;
+use App\Models\WorkOrder;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Tests\TestCase;
 
@@ -226,5 +228,105 @@ class DeliveryLoadingApiTest extends TestCase
             ->assertJsonCount(2, 'data.scanned_tag_list')
             ->assertJsonPath('data.scanned_tag_list.0.part_number', $this->fg->part_number)
             ->assertJsonPath('data.scanned_tag_list.0.model', $this->fg->model);
+    }
+
+    public function test_scanning_multi_period_combined_fg_label_deducts_across_period_stocks(): void
+    {
+        $wo = WorkOrder::create([
+            'wo_no' => 'WO-MULTI-'.uniqid(),
+            'part_id' => $this->fg->id,
+            'qty' => 100,
+            'status' => 'in_progress',
+        ]);
+
+        $stock1 = PartStock::create([
+            'part_id' => $this->fg->id,
+            'tag' => $wo->wo_no.'#'.$this->fg->part_number.'#R1',
+            'qty' => 52,
+            'qty_unit' => 'PCS',
+            'location_code' => $this->origin->code,
+            'received_at' => now()->subHour(),
+        ]);
+        $stock2 = PartStock::create([
+            'part_id' => $this->fg->id,
+            'tag' => $wo->wo_no.'#'.$this->fg->part_number.'#R2',
+            'qty' => 48,
+            'qty_unit' => 'PCS',
+            'location_code' => $this->origin->code,
+            'received_at' => now(),
+        ]);
+
+        $r1 = ProductionResult::create([
+            'work_order_id' => $wo->id,
+            'parent_part_id' => $this->fg->id,
+            'result_date' => now()->toDateString(),
+            'shift' => '1',
+            'period_start' => '07:30',
+            'period_end' => '08:30',
+            'label_status' => 'pending',
+            'qty_good' => 52,
+            'qty_reject' => 0,
+            'uom' => 'PCS',
+            'output_part_stock_id' => $stock1->id,
+        ]);
+        $r2 = ProductionResult::create([
+            'work_order_id' => $wo->id,
+            'parent_part_id' => $this->fg->id,
+            'result_date' => now()->toDateString(),
+            'shift' => '1',
+            'period_start' => '08:30',
+            'period_end' => '09:30',
+            'label_status' => 'pending',
+            'qty_good' => 48,
+            'qty_reject' => 0,
+            'uom' => 'PCS',
+            'output_part_stock_id' => $stock2->id,
+        ]);
+
+        // Pastikan endpoint print-batch menghasilkan label FG dengan payload QR multi-periode.
+        $this->get(route('production-labels.print-batch', [
+            'result_ids' => "{$r1->id},{$r2->id}",
+            'packing_type' => 'BOX',
+            'packing_qty' => 100,
+        ]))->assertOk()->assertSee('LABEL FINISH GOOD');
+
+        $this->post(route('picking-lists.store'), [
+            'picking_date' => now()->toDateString(),
+            'items' => [[
+                'sequence' => 1,
+                'customer_id' => $this->customer->id,
+                'part_id' => $this->fg->id,
+                'qty' => 100,
+                'qty_unit' => 'PCS',
+            ]],
+        ])->assertRedirect();
+
+        $list = PickingList::latest('id')->firstOrFail();
+        $this->post(route('picking-lists.deliveries.generate', $list))->assertRedirect();
+        $delivery = Delivery::where('picking_list_id', $list->id)->firstOrFail();
+
+        $this->postJson("/api/deliveries/{$delivery->id}/scan", ['code' => 'TRL-1'])->assertOk();
+
+        $qrPayload = json_encode([
+            'type' => 'fg',
+            'wo_id' => $wo->id,
+            'part_id' => $this->fg->id,
+            'result_id' => $r2->id,
+            'result_ids' => [$r1->id, $r2->id],
+            'kind' => 'good',
+        ], JSON_THROW_ON_ERROR);
+
+        $this->postJson("/api/deliveries/{$delivery->id}/scan", [
+            'code' => $qrPayload,
+            'qty' => 100,
+        ])
+            ->assertOk()
+            ->assertJsonPath('data.status', Delivery::STATUS_PICKED)
+            ->assertJsonPath('data.loading_complete', true);
+
+        $this->assertEqualsWithDelta(0.0, (float) $stock1->fresh()->qty, 1e-6);
+        $this->assertEqualsWithDelta(0.0, (float) $stock2->fresh()->qty, 1e-6);
+        $this->assertSame('DELIVERY-PREP', $stock1->fresh()->location_code);
+        $this->assertSame('DELIVERY-PREP', $stock2->fresh()->location_code);
     }
 }

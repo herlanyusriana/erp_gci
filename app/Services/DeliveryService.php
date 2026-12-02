@@ -521,6 +521,14 @@ class DeliveryService
                 ]);
             }
 
+            $payload = $this->decodeScanPayload($raw);
+            $payloadType = $payload['type'] ?? null;
+            $multiResultIds = $this->extractMultiResultIds($payload);
+
+            if (in_array($payloadType, ['fg', 'wip'], true) && count($multiResultIds) > 1) {
+                return $this->recordMultiResultScan($delivery, $multiResultIds, $userId, $qty);
+            }
+
             $resolved = $this->resolveScan($delivery, $raw);
 
             $existing = $delivery->scans()
@@ -630,6 +638,221 @@ class DeliveryService
         }
 
         return $requested;
+    }
+
+    /**
+     * @return list<int>
+     */
+    private function extractMultiResultIds(?array $payload): array
+    {
+        if ($payload === null || ! isset($payload['result_ids']) || ! is_array($payload['result_ids'])) {
+            return [];
+        }
+
+        return collect($payload['result_ids'])
+            ->map(fn ($id): int => (int) $id)
+            ->filter(fn (int $id): bool => $id > 0)
+            ->unique()
+            ->values()
+            ->all();
+    }
+
+    /**
+     * Catat pemindaian label FG/WIP gabungan dari beberapa periode produksi.
+     *
+     * @param  list<int>  $resultIds
+     * @return array{scan_type: string, code: string, duplicate: bool, loading_complete: bool, status: string}
+     */
+    private function recordMultiResultScan(Delivery $delivery, array $resultIds, ?int $userId, ?float $qty): array
+    {
+        $resultsById = ProductionResult::query()
+            ->whereIn('id', $resultIds)
+            ->whereNotNull('output_part_stock_id')
+            ->get(['id', 'output_part_stock_id'])
+            ->keyBy('id');
+
+        $stockIds = collect($resultIds)
+            ->map(fn (int $id) => $resultsById->get($id)?->output_part_stock_id)
+            ->filter()
+            ->map(fn ($id): int => (int) $id)
+            ->unique()
+            ->values()
+            ->all();
+
+        if ($stockIds === []) {
+            throw ValidationException::withMessages([
+                'code' => __('Stok hasil produksi untuk label ini belum tersedia.'),
+            ]);
+        }
+
+        $stocksById = PartStock::query()
+            ->with('part:id,part_number,part_name,part_type_id', 'part.partType:id,code')
+            ->whereIn('id', $stockIds)
+            ->lockForUpdate()
+            ->get()
+            ->keyBy('id');
+
+        $orderedStocks = collect($stockIds)
+            ->map(fn (int $id) => $stocksById->get($id))
+            ->filter()
+            ->values();
+
+        if ($orderedStocks->isEmpty()) {
+            throw ValidationException::withMessages([
+                'code' => __('Stok hasil produksi untuk label ini tidak ditemukan.'),
+            ]);
+        }
+
+        $primaryStock = $orderedStocks->first();
+        $planned = (float) $delivery->items()->where('part_id', $primaryStock->part_id)->sum('qty');
+
+        if ($planned <= 0) {
+            throw ValidationException::withMessages([
+                'code' => __('Tag :tag bukan bagian dari pengiriman ini.', ['tag' => $primaryStock->tag ?? '-']),
+            ]);
+        }
+
+        $claimedByOther = DeliveryScan::query()
+            ->where('scan_type', DeliveryScan::TYPE_TAG)
+            ->whereIn('part_stock_id', $orderedStocks->pluck('id')->all())
+            ->where('delivery_id', '!=', $delivery->id)
+            ->whereHas('delivery', fn ($query) => $query->where('status', '!=', Delivery::STATUS_RELEASED))
+            ->with('delivery:id,delivery_no')
+            ->get()
+            ->keyBy('part_stock_id');
+
+        $unclaimed = $orderedStocks->reject(fn (PartStock $stock): bool => $claimedByOther->has($stock->id))->values();
+
+        if ($unclaimed->isEmpty()) {
+            $firstClaim = $claimedByOther->first();
+            $claimedStock = $orderedStocks->firstWhere('id', $firstClaim?->part_stock_id) ?? $primaryStock;
+
+            throw ValidationException::withMessages([
+                'code' => __('Tag :tag sudah dipakai pengiriman :no.', [
+                    'tag' => $claimedStock->tag ?? '-',
+                    'no' => $firstClaim?->delivery?->delivery_no ?? '-',
+                ]),
+            ]);
+        }
+
+        $existingScans = $delivery->scans()
+            ->where('scan_type', DeliveryScan::TYPE_TAG)
+            ->whereIn('part_stock_id', $unclaimed->pluck('id')->all())
+            ->get()
+            ->keyBy('part_stock_id');
+
+        $usableMap = [];
+        foreach ($unclaimed as $stock) {
+            $alreadyScanned = (float) ($existingScans->get($stock->id)?->qty ?? 0.0);
+            $usableMap[$stock->id] = max(0.0, round((float) $stock->qty - $alreadyScanned, 4));
+        }
+
+        $totalUsable = round(array_sum($usableMap), 4);
+
+        if ($totalUsable <= 0) {
+            if ($existingScans->isNotEmpty()) {
+                return [
+                    'scan_type' => DeliveryScan::TYPE_TAG,
+                    'code' => $this->normalizeScanCode((string) $primaryStock->tag),
+                    'duplicate' => true,
+                    'loading_complete' => $delivery->loadingComplete(),
+                    'status' => (string) $delivery->status,
+                ];
+            }
+
+            throw ValidationException::withMessages([
+                'qty' => __('Tag :tag sudah tidak punya stok.', ['tag' => $primaryStock->tag ?? '-']),
+            ]);
+        }
+
+        $remainingPlanned = round($planned - ($delivery->scannedQtyByPart()[$primaryStock->part_id] ?? 0.0), 4);
+
+        if ($remainingPlanned <= 0) {
+            throw ValidationException::withMessages([
+                'qty' => __('Rencana qty part ini sudah terpenuhi.'),
+            ]);
+        }
+
+        $requested = $qty !== null ? round($qty, 4) : min($totalUsable, $remainingPlanned);
+
+        if ($requested <= 0) {
+            throw ValidationException::withMessages([
+                'qty' => __('Qty hasil pindai harus lebih dari 0.'),
+            ]);
+        }
+
+        if ($requested > $totalUsable + 1e-9) {
+            throw ValidationException::withMessages([
+                'qty' => __('Qty :qty melebihi stok tag :tag (:available).', [
+                    'qty' => $requested,
+                    'tag' => $primaryStock->tag ?? '-',
+                    'available' => $totalUsable,
+                ]),
+            ]);
+        }
+
+        if ($requested > $remainingPlanned + 1e-9) {
+            throw ValidationException::withMessages([
+                'qty' => __('Qty :qty melebihi sisa rencana :remaining.', [
+                    'qty' => $requested,
+                    'remaining' => $remainingPlanned,
+                ]),
+            ]);
+        }
+
+        $toAllocate = $requested;
+        $lastCode = $this->normalizeScanCode((string) $primaryStock->tag);
+
+        foreach ($unclaimed as $stock) {
+            if ($toAllocate <= 1e-9) {
+                break;
+            }
+
+            $usable = $usableMap[$stock->id] ?? 0.0;
+            if ($usable <= 1e-9) {
+                continue;
+            }
+
+            $take = round(min($toAllocate, $usable), 4);
+            $code = $this->normalizeScanCode((string) $stock->tag);
+            $existingScan = $existingScans->get($stock->id);
+
+            if ($existingScan !== null) {
+                $existingScan->update([
+                    'qty' => round((float) $existingScan->qty + $take, 4),
+                    'scanned_by' => $userId,
+                    'scanned_at' => now(),
+                ]);
+            } else {
+                DeliveryScan::create([
+                    'delivery_id' => $delivery->id,
+                    'scan_type' => DeliveryScan::TYPE_TAG,
+                    'code' => $code,
+                    'part_stock_id' => $stock->id,
+                    'qty' => $take,
+                    'scanned_by' => $userId,
+                    'scanned_at' => now(),
+                ]);
+            }
+
+            $lastCode = $code;
+            $toAllocate = round($toAllocate - $take, 4);
+        }
+
+        $fresh = $delivery->fresh();
+
+        if ($fresh->loadingComplete()) {
+            $this->moveToPreparation($fresh);
+            $fresh = $delivery->fresh();
+        }
+
+        return [
+            'scan_type' => DeliveryScan::TYPE_TAG,
+            'code' => $lastCode,
+            'duplicate' => false,
+            'loading_complete' => $fresh->loadingComplete(),
+            'status' => (string) $fresh->status,
+        ];
     }
 
     /**

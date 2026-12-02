@@ -206,9 +206,11 @@ Route::middleware(['auth'])->group(function () {
     Route::post('work-orders/{workOrder}/cancel', [WorkOrderController::class, 'cancel'])->whereNumber('workOrder')->name('work-orders.cancel');
     Route::delete('work-orders/{workOrder}', [WorkOrderController::class, 'destroy'])->whereNumber('workOrder')->name('work-orders.destroy');
 
-    // Antrean cetak label WIP (dicetak petugas gudang, bukan dari APK)
+    // Antrean cetak label WIP & FG (dicetak petugas gudang, bukan dari APK)
     Route::get('production-labels', [ProductionLabelController::class, 'index'])->name('production-labels.index');
     Route::get('production-labels/accumulated-ng/print', [ProductionLabelController::class, 'printAccumulatedNg'])->name('production-labels.print-accumulated-ng');
+    Route::get('production-labels/batch/print', [ProductionLabelController::class, 'printBatch'])->name('production-labels.print-batch');
+    Route::post('production-labels/defer', [ProductionLabelController::class, 'defer'])->name('production-labels.defer');
     Route::get('production-labels/{result}/{kind}/print', [ProductionLabelController::class, 'printLabel'])->whereNumber('result')->whereIn('kind', ['good', 'ng'])->name('production-labels.print');
     Route::post('production-labels/{result}/deliver', [ProductionLabelController::class, 'deliver'])->whereNumber('result')->name('production-labels.deliver');
 

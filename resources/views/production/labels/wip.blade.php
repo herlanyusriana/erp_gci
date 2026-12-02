@@ -226,7 +226,7 @@
                 </div>
 
                         <div class="date-shift-line">
-                            {{ $resultDate ?? '-' }} / SHIFT {{ $shift ?? '-' }}@if(!empty($periodStart)) ({{ substr($periodStart, 0, 5) }}-{{ substr($periodEnd, 0, 5) }})@endif
+                            {{ $resultDate ?? '-' }} / SHIFT {{ $shift ?? '-' }} @if(!empty($periodStart)) ({{ substr($periodStart, 0, 5) }}-{{ substr($periodEnd, 0, 5) }}) @endif @if(!empty($periodCount) && $periodCount > 1) · {{ $periodCount }} PERIODE @endif
                             @if(!empty($isBackfilled)) · SUSULAN @endif
                         </div>
                     </div>

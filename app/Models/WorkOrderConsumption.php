@@ -40,4 +40,14 @@ class WorkOrderConsumption extends Model
     {
         return $this->belongsTo(ProductionResult::class);
     }
+
+    public function partStock(): BelongsTo
+    {
+        return $this->belongsTo(PartStock::class);
+    }
+
+    public function productionMaterialReceipt(): BelongsTo
+    {
+        return $this->belongsTo(ProductionMaterialReceipt::class);
+    }
 }

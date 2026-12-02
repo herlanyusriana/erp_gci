@@ -3,6 +3,7 @@
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\DeliveryApiController;
 use App\Http\Controllers\Api\IncomingApiController;
+use App\Http\Controllers\Api\LabelHistoryApiController;
 use App\Http\Controllers\Api\LocationApiController;
 use App\Http\Controllers\Api\MaterialBoardApiController;
 use App\Http\Controllers\Api\MaterialIssueApiController;
@@ -42,6 +43,9 @@ Route::middleware(['auth:sanctum', 'throttle:api'])->group(function () {
     Route::post('/stock-tags/resolve', [MaterialIssueApiController::class, 'resolveTag']);
     Route::post('/machines/resolve', [MaterialIssueApiController::class, 'resolveMachine']);
     Route::post('/locations/resolve', [LocationApiController::class, 'resolve']);
+    Route::post('/labels/history', [LabelHistoryApiController::class, 'resolve'])
+        ->middleware('permission:stock.view,incoming.view,receive.view')
+        ->name('api.labels.history');
 
     // Loading barang jadi ke truk: scan label troli + label FG produksi.
     Route::get('/deliveries', [DeliveryApiController::class, 'index'])

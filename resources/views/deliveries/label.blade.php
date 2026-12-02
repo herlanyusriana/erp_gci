@@ -239,7 +239,7 @@
             vertical-align: middle;
         }
         table.parts-grid th:last-child,
-        table.parts-grid td:last-child {
+        table.parts-grid td.col-wo {
             border-right: none;
         }
         table.parts-grid tbody tr:last-child td {
@@ -277,6 +277,7 @@
             text-align: center;
             vertical-align: middle;
             padding: 1mm 1.2mm !important;
+            border-left: 1.3px solid #000000;
             border-bottom: none !important;
         }
         .qr-box {

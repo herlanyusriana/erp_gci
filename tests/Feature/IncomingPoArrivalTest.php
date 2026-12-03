@@ -453,4 +453,29 @@ class IncomingPoArrivalTest extends TestCase
         $migration->up();
         $this->assertSame($mapping->material_group, $broken->fresh()->material_group);
     }
+
+    public function test_arrival_invoice_constrains_supplier_signature_image_dimensions(): void
+    {
+        $supplier = Supplier::where('is_active', true)->firstOrFail();
+        $supplier->update(['signature_path' => 'signatures/test-hwirim.png']);
+
+        $arrival = IncomingArrival::create([
+            'arrival_no' => 'ARV-SIGN-'.uniqid(),
+            'supplier_id' => $supplier->id,
+            'invoice_no' => 'INV-SIGN-'.uniqid(),
+            'invoice_date' => now()->toDateString(),
+            'is_local' => false,
+            'status' => 'pending',
+            'iqc_status' => 'passed',
+        ]);
+
+        $response = $this->get(route('incoming-arrivals.invoice', $arrival))->assertOk();
+        $html = $response->getContent();
+
+        $this->assertSame(2, substr_count($html, '<img class="ci-signature"'));
+        $response->assertSee('img.ci-signature', false)
+            ->assertSee('max-height: 45px;', false)
+            ->assertSee('max-width: 120px;', false)
+            ->assertDontSee('.ci-signature img', false);
+    }
 }

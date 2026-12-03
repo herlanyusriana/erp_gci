@@ -460,12 +460,21 @@
         .packing-list .ci-signature-wrap {
             text-align: right;
             min-height: 30px;
+            max-width: 125px;
+            overflow: hidden;
             margin-top: 6px;
         }
 
-        .commercial-invoice .ci-signature img,
-        .packing-list .ci-signature img {
+        .commercial-invoice img.ci-signature,
+        .packing-list img.ci-signature,
+        .commercial-invoice .ci-signature-wrap img,
+        .packing-list .ci-signature-wrap img {
+            display: inline-block;
             max-height: 45px;
+            max-width: 120px;
+            width: auto;
+            height: auto;
+            object-fit: contain;
             vertical-align: middle;
         }
 

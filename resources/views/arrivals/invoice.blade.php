@@ -444,7 +444,9 @@
             font-size: 30px;
             font-weight: bold;
             display: inline-block;
-            margin: 20px 0;
+            position: relative;
+            z-index: 1;
+            margin: 10px 20px 0 0;
             box-sizing: border-box;
             max-width: 100%;
         }
@@ -453,16 +455,18 @@
         .packing-list .ci-sign-block {
             display: inline-block;
             text-align: center;
+            width: 255px;
             max-width: 100%;
+            position: relative;
         }
 
         .commercial-invoice .ci-signature-wrap,
         .packing-list .ci-signature-wrap {
+            position: relative;
+            z-index: 2;
             text-align: right;
-            min-height: 30px;
-            max-width: 185px;
-            overflow: hidden;
-            margin-top: 6px;
+            min-height: 70px;
+            padding-left: 36px;
         }
 
         .commercial-invoice img.ci-signature,
@@ -470,29 +474,36 @@
         .commercial-invoice .ci-signature-wrap img,
         .packing-list .ci-signature-wrap img {
             display: inline-block;
-            max-height: 95px;
-            max-width: 180px;
+            position: relative;
+            z-index: 2;
+            margin-top: -24px;
+            max-height: 140px;
+            max-width: 215px;
             width: auto;
             height: auto;
             object-fit: contain;
             vertical-align: bottom;
+            mix-blend-mode: multiply;
         }
 
         .commercial-invoice .ci-sign-top-row,
         .packing-list .ci-sign-top-row {
-            display: flex;
-            justify-content: space-between;
-            align-items: flex-end;
-            gap: 10px;
-            min-height: 45px;
+            position: relative;
+            min-height: 70px;
+            text-align: right;
         }
 
         .commercial-invoice .ci-signedby,
         .packing-list .ci-signedby {
+            position: absolute;
+            left: 0;
+            bottom: 3px;
             font-size: 10px;
             font-weight: bold;
             text-align: left;
+            line-height: 1.2;
             white-space: nowrap;
+            z-index: 1;
         }
 
         .commercial-invoice .ci-sign-line,
@@ -926,7 +937,7 @@
                                 <td colspan="6" class="ci-footer-cell">
                                     <table class="ci-footer-table" style="width:100%; border:none;">
                                         <tr>
-                                            <td style="border:none; padding:0; width:64%;">
+                                            <td style="border:none; padding:0; width:62%;">
                                                 <div style="font-weight:bold;">HS CODE :</div>
                                                 @if($hsCodesDisplay !== '')
                                                     <div style="white-space: pre-line;">{{ $hsCodesDisplay }}</div>
@@ -963,13 +974,13 @@
                                                 @endif
                                             </td>
                                             <td
-                                                style="border:none; padding:0; width:36%; text-align:right; vertical-align:top;">
-                                                <div style="margin-top:20px;">
+                                                style="border:none; padding:0; width:38%; text-align:right; vertical-align:top;">
+                                                <div style="margin-top:12px;">
                                                     <div class="ci-original-stamp" style="transform: rotate(-6deg);">
                                                         ORIGINAL</div>
                                                 </div>
 
-                                                <div class="ci-sign-block" style="margin-top:10px;">
+                                                <div class="ci-sign-block">
                                                     <div class="ci-sign-top-row">
                                                         <div class="ci-signedby">
                                                             <div>SIGNED BY</div>
@@ -977,15 +988,14 @@
                                                             <div>{{ $signedBy !== '' ? $signedBy : ' ' }}</div>
                                                         </div>
 
-                                                        <div class="ci-signature-wrap"
-                                                            style="margin-top:0; min-height:0;">
+                                                        <div class="ci-signature-wrap">
                                                             @if($signatureSrc)
                                                                 <img class="ci-signature"
                                                                     src="{{ $signatureSrc }}"
                                                                     alt="Signature">
                                                             @else
                                                                 <div
-                                                                    style="height:20px; width:120px; display:inline-block;">
+                                                                    style="height:45px; width:120px; display:inline-block;">
                                                                 </div>
                                                             @endif
                                                         </div>
@@ -1273,13 +1283,13 @@
             <div class="footer-section">
                 <table style="width:100%; border:none;">
                     <tr>
-                        <td style="border:none; padding:0; width:64%;">&nbsp;</td>
-                        <td style="border:none; padding:0; width:36%; text-align:right; vertical-align:top;">
-                            <div style="margin-top:10px;">
+                        <td style="border:none; padding:0; width:62%;">&nbsp;</td>
+                        <td style="border:none; padding:0; width:38%; text-align:right; vertical-align:top;">
+                            <div style="margin-top:6px;">
                                 <div class="ci-original-stamp" style="transform: rotate(-6deg);">ORIGINAL</div>
                             </div>
 
-                            <div class="ci-sign-block" style="margin-top:10px;">
+                            <div class="ci-sign-block">
                                 <div class="ci-sign-top-row">
                                     <div class="ci-signedby">
                                         <div>SIGNED BY</div>
@@ -1287,13 +1297,13 @@
                                         <div>{{ $signedBy !== '' ? $signedBy : ' ' }}</div>
                                     </div>
 
-                                    <div class="ci-signature-wrap" style="margin-top:0; min-height:0;">
+                                    <div class="ci-signature-wrap">
                                         @if($signatureSrc)
                                             <img class="ci-signature"
                                                 src="{{ $signatureSrc }}"
                                                 alt="Signature">
                                         @else
-                                            <div style="height:20px; width:120px; display:inline-block;"></div>
+                                            <div style="height:45px; width:120px; display:inline-block;"></div>
                                         @endif
                                     </div>
                                 </div>

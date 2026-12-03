@@ -474,8 +474,8 @@ class IncomingPoArrivalTest extends TestCase
 
         $this->assertSame(2, substr_count($html, '<img class="ci-signature"'));
         $response->assertSee('img.ci-signature', false)
-            ->assertSee('max-height: 95px;', false)
-            ->assertSee('max-width: 180px;', false)
+            ->assertSee('max-height: 140px;', false)
+            ->assertSee('max-width: 215px;', false)
             ->assertDontSee('.ci-signature img', false);
     }
 }

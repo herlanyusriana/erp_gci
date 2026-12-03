@@ -135,4 +135,45 @@ class MaterialIssueWebTest extends TestCase
                 ->has('summary.slip_count')
                 ->has('summary.tag_count'));
     }
+
+    public function test_inertia_shares_runtime_reverb_config_with_remote_host_fallback(): void
+    {
+        config([
+            'broadcasting.default' => 'reverb',
+            'reverb.apps.apps.0.key' => 'live-reverb-key',
+            'reverb.apps.apps.0.options' => [
+                'host' => 'localhost',
+                'port' => 8080,
+                'scheme' => 'http',
+            ],
+        ]);
+
+        // Di lokal, host tetap memakai setting localhost:8080.
+        $this->get('http://localhost/material-issues')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('reverb.enabled', true)
+                ->where('reverb.key', 'live-reverb-key')
+                ->where('reverb.host', 'localhost')
+                ->where('reverb.port', 8080)
+                ->where('reverb.scheme', 'http'));
+
+        // Saat diakses lewat domain publik HTTPS namun config masih localhost, otomatis ikut host request.
+        $this->get('https://vps.hertech.xyz/material-issues')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('reverb.enabled', true)
+                ->where('reverb.key', 'live-reverb-key')
+                ->where('reverb.host', 'vps.hertech.xyz')
+                ->where('reverb.port', 443)
+                ->where('reverb.scheme', 'https'));
+
+        // Bila BROADCAST_CONNECTION bukan reverb, Echo dimatikan agar UI tidak menggantung connecting.
+        config(['broadcasting.default' => 'log']);
+        $this->get('https://vps.hertech.xyz/material-issues')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('reverb.enabled', false)
+                ->where('reverb.key', null));
+    }
 }

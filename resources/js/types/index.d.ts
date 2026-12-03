@@ -16,6 +16,14 @@ export interface AppSettings {
     currency?: string;
 }
 
+export interface ReverbClientConfig {
+    enabled: boolean;
+    key: string | null;
+    host: string;
+    port: number;
+    scheme: string;
+}
+
 export type PageProps<
     T extends Record<string, unknown> = Record<string, unknown>,
 > = T & {
@@ -27,6 +35,7 @@ export type PageProps<
         permissions: string[];
     };
     appSettings: AppSettings;
+    reverb?: ReverbClientConfig;
 };
 
 export interface PartType {

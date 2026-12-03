@@ -460,7 +460,7 @@
         .packing-list .ci-signature-wrap {
             text-align: right;
             min-height: 30px;
-            max-width: 125px;
+            max-width: 185px;
             overflow: hidden;
             margin-top: 6px;
         }
@@ -470,12 +470,12 @@
         .commercial-invoice .ci-signature-wrap img,
         .packing-list .ci-signature-wrap img {
             display: inline-block;
-            max-height: 45px;
-            max-width: 120px;
+            max-height: 95px;
+            max-width: 180px;
             width: auto;
             height: auto;
             object-fit: contain;
-            vertical-align: middle;
+            vertical-align: bottom;
         }
 
         .commercial-invoice .ci-sign-top-row,
@@ -483,7 +483,7 @@
             display: flex;
             justify-content: space-between;
             align-items: flex-end;
-            gap: 12px;
+            gap: 10px;
             min-height: 45px;
         }
 
@@ -926,7 +926,7 @@
                                 <td colspan="6" class="ci-footer-cell">
                                     <table class="ci-footer-table" style="width:100%; border:none;">
                                         <tr>
-                                            <td style="border:none; padding:0; width:70%;">
+                                            <td style="border:none; padding:0; width:64%;">
                                                 <div style="font-weight:bold;">HS CODE :</div>
                                                 @if($hsCodesDisplay !== '')
                                                     <div style="white-space: pre-line;">{{ $hsCodesDisplay }}</div>
@@ -963,8 +963,8 @@
                                                 @endif
                                             </td>
                                             <td
-                                                style="border:none; padding:0; width:30%; text-align:right; vertical-align:top;">
-                                                <div style="margin-top:35px;">
+                                                style="border:none; padding:0; width:36%; text-align:right; vertical-align:top;">
+                                                <div style="margin-top:20px;">
                                                     <div class="ci-original-stamp" style="transform: rotate(-6deg);">
                                                         ORIGINAL</div>
                                                 </div>
@@ -1273,8 +1273,8 @@
             <div class="footer-section">
                 <table style="width:100%; border:none;">
                     <tr>
-                        <td style="border:none; padding:0; width:70%;">&nbsp;</td>
-                        <td style="border:none; padding:0; width:30%; text-align:right; vertical-align:top;">
+                        <td style="border:none; padding:0; width:64%;">&nbsp;</td>
+                        <td style="border:none; padding:0; width:36%; text-align:right; vertical-align:top;">
                             <div style="margin-top:10px;">
                                 <div class="ci-original-stamp" style="transform: rotate(-6deg);">ORIGINAL</div>
                             </div>

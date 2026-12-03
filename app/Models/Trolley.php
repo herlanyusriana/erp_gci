@@ -26,12 +26,13 @@ class Trolley extends Model
 
     protected $fillable = [
         'external_id', 'code', 'type', 'kind',
-        'capacity', 'location', 'notes', 'is_active', 'synced_at',
+        'capacity', 'weight', 'location', 'notes', 'is_active', 'synced_at',
     ];
 
     protected $casts = [
         'external_id' => 'integer',
         'capacity' => 'integer',
+        'weight' => 'float',
         'is_active' => 'boolean',
         'synced_at' => 'datetime',
     ];

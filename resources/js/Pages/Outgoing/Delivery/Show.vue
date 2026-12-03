@@ -32,6 +32,13 @@ interface Delivery {
     delivery_date: string;
     status: string;
     invoice_no: string | null;
+    packing_list_no: string | null;
+    lc_no: string | null;
+    lc_bank: string | null;
+    port_of_loading: string | null;
+    carrier: string | null;
+    sailing_date: string | null;
+    document_remarks: string | null;
     pen_no: string | null;
     aju_no: string | null;
     ceisa_released_at: string | null;
@@ -46,7 +53,15 @@ interface Delivery {
     released_at: string | null;
     customer?: { id: number; customer_code: string; customer_name: string; address: string | null } | null;
     items: Item[];
-    scans?: Array<{ id: number; scan_type: string; code: string; scanned_at: string | null; scanner?: { name: string } | null }>;
+    scans?: Array<{
+        id: number;
+        scan_type: string;
+        code: string;
+        part_id?: number | null;
+        part?: { id: number; part_number: string; part_name: string; model?: string | null } | null;
+        scanned_at: string | null;
+        scanner?: { name: string } | null;
+    }>;
 }
 
 interface LoadingItem {
@@ -61,7 +76,13 @@ interface LoadingItem {
 }
 
 interface TrolleyScan {
+    id?: number;
     code: string;
+    part_id: number | null;
+    part_number: string | null;
+    part_name?: string | null;
+    model?: string | null;
+    weight?: number;
     qc_status: string | null;
     qc_notes: string | null;
 }
@@ -84,6 +105,7 @@ interface TrolleyOption {
     kind_label: string | null;
     location: string | null;
     capacity: number | null;
+    weight?: number;
 }
 
 const props = defineProps<{
@@ -134,12 +156,33 @@ const scanCode = ref('');
 const scanError = ref('');
 const scanBusy = ref(false);
 const selectedTrolley = ref('');
+const distinctPartOptions = computed(() => {
+    const map = new Map<number, { value: number; label: string; sublabel?: string }>();
+    for (const item of props.delivery.items) {
+        if (!item.part || map.has(item.part.id)) continue;
+        map.set(item.part.id, {
+            value: item.part.id,
+            label: `${item.part.part_number} — ${item.part.part_name}`,
+            sublabel: item.part.model ? `${t('master.model')}: ${item.part.model}` : undefined,
+        });
+    }
+    return Array.from(map.values());
+});
+const selectedTrolleyPartId = ref<number | ''>(
+    distinctPartOptions.value.length === 1 ? distinctPartOptions.value[0].value : '',
+);
 
 const trolleyOptions = computed(() =>
     props.trolleys.map((trolley) => ({
         value: trolley.code,
         label: trolley.code,
-        sublabel: [trolley.kind_label, trolley.location].filter(Boolean).join(' · '),
+        sublabel: [
+            trolley.kind_label,
+            trolley.location,
+            `${trolley.weight ?? 50} Kg`,
+        ]
+            .filter(Boolean)
+            .join(' · '),
     })),
 );
 
@@ -188,7 +231,10 @@ function scanSelectedTrolley() {
 
     router.post(
         route('deliveries.scan', props.delivery.id),
-        { code: selectedTrolley.value },
+        {
+            code: selectedTrolley.value,
+            part_id: selectedTrolleyPartId.value === '' ? null : selectedTrolleyPartId.value,
+        },
         {
             preserveScroll: true,
             preserveState: true,
@@ -196,7 +242,8 @@ function scanSelectedTrolley() {
                 selectedTrolley.value = '';
             },
             onError: (errors) => {
-                scanError.value = (errors as Record<string, string>).code ?? t('outgoing.scanFailed');
+                const record = errors as Record<string, string>;
+                scanError.value = record.code ?? record.part_id ?? t('outgoing.scanFailed');
             },
             onFinish: () => {
                 scanBusy.value = false;
@@ -244,6 +291,13 @@ const documents = useForm({
     pen_no: props.delivery.pen_no ?? '',
     aju_no: props.delivery.aju_no ?? '',
     invoice_no: props.delivery.invoice_no ?? '',
+    packing_list_no: props.delivery.packing_list_no ?? '',
+    lc_no: props.delivery.lc_no ?? '',
+    lc_bank: props.delivery.lc_bank ?? '',
+    port_of_loading: props.delivery.port_of_loading ?? '',
+    carrier: props.delivery.carrier ?? '',
+    sailing_date: props.delivery.sailing_date ? props.delivery.sailing_date.slice(0, 10) : '',
+    document_remarks: props.delivery.document_remarks ?? '',
 });
 
 function togglePicked(item: Item) {
@@ -313,7 +367,7 @@ function syncPrices() {
                 >
                     {{ t('customerPrice.syncPrices') }}
                 </button>
-                <Link
+                <a
                     v-if="delivery.status !== 'draft' && delivery.status !== 'released'"
                     :href="route('deliveries.label', delivery.id)"
                     target="_blank"
@@ -321,32 +375,32 @@ function syncPrices() {
                     class="rounded-md border border-borderline px-4 py-2 text-sm font-medium text-ink-primary transition hover:bg-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1 focus-visible:ring-offset-surface"
                 >
                     {{ t('outgoing.printLabel') }}
-                </Link>
-                <template v-if="delivery.status === 'released'">
-                    <Link
+                </a>
+                <template v-if="delivery.status === 'qc_passed' || delivery.status === 'released'">
+                    <a
                         :href="route('deliveries.print', delivery.id)"
                         target="_blank"
                         rel="noopener"
                         class="rounded-md bg-primary px-4 py-2 text-sm font-semibold text-white transition hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1 focus-visible:ring-offset-surface"
                     >
                         {{ t('outgoing.printSj') }}
-                    </Link>
-                    <Link
+                    </a>
+                    <a
                         :href="route('deliveries.invoice', delivery.id)"
                         target="_blank"
                         rel="noopener"
                         class="rounded-md border border-borderline px-4 py-2 text-sm font-medium text-ink-primary transition hover:bg-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1 focus-visible:ring-offset-surface"
                     >
                         {{ t('outgoing.printInvoice') }}
-                    </Link>
-                    <Link
+                    </a>
+                    <a
                         :href="route('deliveries.packing-list', delivery.id)"
                         target="_blank"
                         rel="noopener"
                         class="rounded-md border border-borderline px-4 py-2 text-sm font-medium text-ink-primary transition hover:bg-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1 focus-visible:ring-offset-surface"
                     >
                         {{ t('outgoing.printPackingList') }}
-                    </Link>
+                    </a>
                 </template>
                 <Link
                     v-if="delivery.picking_list_id"
@@ -427,8 +481,8 @@ function syncPrices() {
                     </form>
                     <p v-if="scanError" class="mt-1 text-xs font-medium text-danger">{{ scanError }}</p>
 
-                    <div v-if="trolleys.length" class="mt-3 flex flex-wrap items-end gap-2">
-                        <div class="min-w-56 flex-1">
+                    <div v-if="trolleys.length" class="mt-3 grid gap-2 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
+                        <div>
                             <label class="text-xs font-semibold text-ink-secondary">{{ t('outgoing.pickTrolley') }}</label>
                             <SearchableSelect
                                 v-model="selectedTrolley"
@@ -438,6 +492,19 @@ function syncPrices() {
                                 sublabel-key="sublabel"
                                 :placeholder="t('outgoing.chooseTrolley')"
                                 :aria-label="t('outgoing.pickTrolley')"
+                            />
+                        </div>
+                        <div v-if="distinctPartOptions.length">
+                            <label class="text-xs font-semibold text-ink-secondary">{{ t('outgoing.trolleyPart') }}</label>
+                            <SearchableSelect
+                                v-model="selectedTrolleyPartId"
+                                :options="distinctPartOptions"
+                                value-key="value"
+                                label-key="label"
+                                sublabel-key="sublabel"
+                                :placeholder="t('outgoing.allPartsAuto')"
+                                :aria-label="t('outgoing.trolleyPart')"
+                                allow-clear
                             />
                         </div>
                         <button
@@ -457,6 +524,9 @@ function syncPrices() {
                             class="inline-flex items-center gap-1.5 rounded-md border border-borderline bg-background px-2 py-1 text-xs"
                         >
                             <span class="font-mono text-ink-primary">{{ scan.code }}</span>
+                            <span v-if="scan.part" class="text-[11px] text-ink-secondary">
+                                → {{ scan.part.part_number }}<template v-if="scan.part.model"> ({{ scan.part.model }})</template>
+                            </span>
                             <span class="text-[10px] uppercase text-ink-secondary">{{ scan.scan_type }}</span>
                             <button
                                 type="button"
@@ -581,30 +651,124 @@ function syncPrices() {
                 <p class="mt-1 text-xs text-ink-secondary">{{ t('outgoing.printStageHint') }}</p>
 
                 <div class="mt-3 flex flex-wrap gap-2">
-                    <Link
+                    <a
                         :href="route('deliveries.print', delivery.id)"
                         target="_blank"
                         rel="noopener"
                         class="rounded-md bg-primary px-4 py-2 text-sm font-semibold text-white transition hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1 focus-visible:ring-offset-surface"
                     >
                         {{ t('outgoing.printSj') }}
-                    </Link>
-                    <Link
+                    </a>
+                    <a
                         :href="route('deliveries.invoice', delivery.id)"
                         target="_blank"
                         rel="noopener"
                         class="rounded-md border border-borderline px-4 py-2 text-sm font-medium text-ink-primary transition hover:bg-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1 focus-visible:ring-offset-surface"
                     >
                         {{ t('outgoing.printInvoice') }}
-                    </Link>
-                    <Link
+                    </a>
+                    <a
                         :href="route('deliveries.packing-list', delivery.id)"
                         target="_blank"
                         rel="noopener"
                         class="rounded-md border border-borderline px-4 py-2 text-sm font-medium text-ink-primary transition hover:bg-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1 focus-visible:ring-offset-surface"
                     >
                         {{ t('outgoing.printPackingList') }}
-                    </Link>
+                    </a>
+                </div>
+
+                <div class="mt-4 border-t border-borderline pt-4">
+                    <h3 class="text-xs font-bold text-ink-primary">{{ t('outgoing.officialDocsMeta') }}</h3>
+                    <p class="mt-0.5 text-[11px] text-ink-secondary">{{ t('outgoing.officialDocsHint') }}</p>
+                    <div class="mt-3 grid gap-3 sm:grid-cols-3">
+                        <div>
+                            <label class="text-xs font-semibold text-ink-secondary">{{ t('outgoing.packingListNo') }}</label>
+                            <input
+                                v-model="documents.packing_list_no"
+                                type="text"
+                                :aria-label="t('outgoing.packingListNo')"
+                                :placeholder="t('outgoing.packingListNoHint')"
+                                class="mt-1 w-full rounded-lg border-borderline bg-surface px-3 py-2 text-sm text-ink-primary focus:border-primary focus:ring-primary"
+                            />
+                            <InputError :message="documents.errors.packing_list_no" class="mt-1" />
+                        </div>
+                        <div>
+                            <label class="text-xs font-semibold text-ink-secondary">{{ t('outgoing.invoiceNo') }}</label>
+                            <input
+                                v-model="documents.invoice_no"
+                                type="text"
+                                :aria-label="t('outgoing.invoiceNo')"
+                                :placeholder="t('outgoing.invoiceNoHint')"
+                                class="mt-1 w-full rounded-lg border-borderline bg-surface px-3 py-2 text-sm text-ink-primary focus:border-primary focus:ring-primary"
+                            />
+                            <InputError :message="documents.errors.invoice_no" class="mt-1" />
+                        </div>
+                        <div>
+                            <label class="text-xs font-semibold text-ink-secondary">{{ t('outgoing.portOfLoading') }}</label>
+                            <input
+                                v-model="documents.port_of_loading"
+                                type="text"
+                                :aria-label="t('outgoing.portOfLoading')"
+                                placeholder="**********"
+                                class="mt-1 w-full rounded-lg border-borderline bg-surface px-3 py-2 text-sm text-ink-primary focus:border-primary focus:ring-primary"
+                            />
+                        </div>
+                        <div>
+                            <label class="text-xs font-semibold text-ink-secondary">{{ t('outgoing.carrier') }}</label>
+                            <input
+                                v-model="documents.carrier"
+                                type="text"
+                                :aria-label="t('outgoing.carrier')"
+                                class="mt-1 w-full rounded-lg border-borderline bg-surface px-3 py-2 text-sm text-ink-primary focus:border-primary focus:ring-primary"
+                            />
+                        </div>
+                        <div>
+                            <label class="text-xs font-semibold text-ink-secondary">{{ t('outgoing.sailingDate') }}</label>
+                            <input
+                                v-model="documents.sailing_date"
+                                type="date"
+                                :aria-label="t('outgoing.sailingDate')"
+                                class="mt-1 w-full rounded-lg border-borderline bg-surface px-3 py-2 text-sm text-ink-primary focus:border-primary focus:ring-primary"
+                            />
+                        </div>
+                        <div>
+                            <label class="text-xs font-semibold text-ink-secondary">{{ t('outgoing.lcNo') }}</label>
+                            <input
+                                v-model="documents.lc_no"
+                                type="text"
+                                :aria-label="t('outgoing.lcNo')"
+                                class="mt-1 w-full rounded-lg border-borderline bg-surface px-3 py-2 text-sm text-ink-primary focus:border-primary focus:ring-primary"
+                            />
+                        </div>
+                        <div>
+                            <label class="text-xs font-semibold text-ink-secondary">{{ t('outgoing.lcBank') }}</label>
+                            <input
+                                v-model="documents.lc_bank"
+                                type="text"
+                                :aria-label="t('outgoing.lcBank')"
+                                class="mt-1 w-full rounded-lg border-borderline bg-surface px-3 py-2 text-sm text-ink-primary focus:border-primary focus:ring-primary"
+                            />
+                        </div>
+                        <div class="sm:col-span-2">
+                            <label class="text-xs font-semibold text-ink-secondary">{{ t('outgoing.documentRemarks') }}</label>
+                            <input
+                                v-model="documents.document_remarks"
+                                type="text"
+                                :aria-label="t('outgoing.documentRemarks')"
+                                class="mt-1 w-full rounded-lg border-borderline bg-surface px-3 py-2 text-sm text-ink-primary focus:border-primary focus:ring-primary"
+                            />
+                        </div>
+                    </div>
+                    <div class="mt-3">
+                        <button
+                            type="button"
+                            @click="saveDocuments"
+                            :disabled="documents.processing"
+                            class="rounded-md border border-borderline px-4 py-2 text-sm font-medium text-ink-primary transition hover:bg-background disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1 focus-visible:ring-offset-surface"
+                        >
+                            {{ documents.processing ? t('outgoing.saving') : t('outgoing.saveDocuments') }}
+                        </button>
+                    </div>
                 </div>
 
                 <div class="mt-4 border-t border-borderline pt-4">
@@ -628,7 +792,7 @@ function syncPrices() {
                     {{ t('outgoing.ceisaReleasedAt') }}: {{ delivery.ceisa_released_at ? formatDate(delivery.ceisa_released_at) : '—' }}
                 </p>
 
-                <div class="mt-3 grid gap-3 sm:grid-cols-3">
+                <div class="mt-3 grid gap-3 sm:grid-cols-4">
                     <div>
                         <label class="text-xs font-semibold text-ink-secondary">{{ t('outgoing.penNo') }}</label>
                         <input
@@ -658,6 +822,73 @@ function syncPrices() {
                             class="mt-1 w-full rounded-lg border-borderline bg-surface px-3 py-2 text-sm text-ink-primary focus:border-primary focus:ring-primary"
                         />
                         <InputError :message="documents.errors.invoice_no" class="mt-1" />
+                    </div>
+                    <div>
+                        <label class="text-xs font-semibold text-ink-secondary">{{ t('outgoing.packingListNo') }}</label>
+                        <input
+                            v-model="documents.packing_list_no"
+                            type="text"
+                            :aria-label="t('outgoing.packingListNo')"
+                            class="mt-1 w-full rounded-lg border-borderline bg-surface px-3 py-2 text-sm text-ink-primary focus:border-primary focus:ring-primary"
+                        />
+                        <InputError :message="documents.errors.packing_list_no" class="mt-1" />
+                    </div>
+                </div>
+
+                <div class="mt-3 grid gap-3 sm:grid-cols-3">
+                    <div>
+                        <label class="text-xs font-semibold text-ink-secondary">{{ t('outgoing.portOfLoading') }}</label>
+                        <input
+                            v-model="documents.port_of_loading"
+                            type="text"
+                            :aria-label="t('outgoing.portOfLoading')"
+                            class="mt-1 w-full rounded-lg border-borderline bg-surface px-3 py-2 text-sm text-ink-primary focus:border-primary focus:ring-primary"
+                        />
+                    </div>
+                    <div>
+                        <label class="text-xs font-semibold text-ink-secondary">{{ t('outgoing.carrier') }}</label>
+                        <input
+                            v-model="documents.carrier"
+                            type="text"
+                            :aria-label="t('outgoing.carrier')"
+                            class="mt-1 w-full rounded-lg border-borderline bg-surface px-3 py-2 text-sm text-ink-primary focus:border-primary focus:ring-primary"
+                        />
+                    </div>
+                    <div>
+                        <label class="text-xs font-semibold text-ink-secondary">{{ t('outgoing.sailingDate') }}</label>
+                        <input
+                            v-model="documents.sailing_date"
+                            type="date"
+                            :aria-label="t('outgoing.sailingDate')"
+                            class="mt-1 w-full rounded-lg border-borderline bg-surface px-3 py-2 text-sm text-ink-primary focus:border-primary focus:ring-primary"
+                        />
+                    </div>
+                    <div>
+                        <label class="text-xs font-semibold text-ink-secondary">{{ t('outgoing.lcNo') }}</label>
+                        <input
+                            v-model="documents.lc_no"
+                            type="text"
+                            :aria-label="t('outgoing.lcNo')"
+                            class="mt-1 w-full rounded-lg border-borderline bg-surface px-3 py-2 text-sm text-ink-primary focus:border-primary focus:ring-primary"
+                        />
+                    </div>
+                    <div>
+                        <label class="text-xs font-semibold text-ink-secondary">{{ t('outgoing.lcBank') }}</label>
+                        <input
+                            v-model="documents.lc_bank"
+                            type="text"
+                            :aria-label="t('outgoing.lcBank')"
+                            class="mt-1 w-full rounded-lg border-borderline bg-surface px-3 py-2 text-sm text-ink-primary focus:border-primary focus:ring-primary"
+                        />
+                    </div>
+                    <div>
+                        <label class="text-xs font-semibold text-ink-secondary">{{ t('outgoing.documentRemarks') }}</label>
+                        <input
+                            v-model="documents.document_remarks"
+                            type="text"
+                            :aria-label="t('outgoing.documentRemarks')"
+                            class="mt-1 w-full rounded-lg border-borderline bg-surface px-3 py-2 text-sm text-ink-primary focus:border-primary focus:ring-primary"
+                        />
                     </div>
                 </div>
 
@@ -706,6 +937,9 @@ function syncPrices() {
             <div class="rounded-xl border border-borderline bg-surface p-4">
                 <div class="text-xs font-semibold uppercase tracking-wide text-ink-secondary">{{ t('outgoing.invoiceNo') }}</div>
                 <div class="mt-1 font-semibold text-ink-primary">{{ delivery.invoice_no ?? '—' }}</div>
+                <div v-if="delivery.packing_list_no" class="mt-0.5 text-xs text-ink-secondary">
+                    PL: {{ delivery.packing_list_no }}
+                </div>
             </div>
             <div class="rounded-xl border border-borderline bg-surface p-4">
                 <div class="text-xs font-semibold uppercase tracking-wide text-ink-secondary">{{ t('outgoing.truckNo') }}</div>

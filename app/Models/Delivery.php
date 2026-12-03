@@ -37,7 +37,9 @@ class Delivery extends Model
     public const QC_REJECTED = 'rejected';
 
     protected $fillable = [
-        'delivery_no', 'customer_id', 'picking_list_id', 'delivery_date', 'status', 'invoice_no', 'pen_no', 'aju_no',
+        'delivery_no', 'customer_id', 'picking_list_id', 'delivery_date', 'status',
+        'invoice_no', 'packing_list_no', 'pen_no', 'aju_no',
+        'lc_no', 'lc_bank', 'port_of_loading', 'carrier', 'sailing_date', 'document_remarks',
         'ceisa_released_at', 'ceisa_released_by',
         'qc_status', 'qc_notes', 'qc_checked_at', 'qc_checked_by',
         'truck_no', 'driver_name', 'notes',
@@ -47,6 +49,7 @@ class Delivery extends Model
 
     protected $casts = [
         'delivery_date' => 'date',
+        'sailing_date' => 'date',
         'picked_at' => 'datetime',
         'stock_deducted_at' => 'datetime',
         'ceisa_released_at' => 'datetime',
@@ -245,5 +248,41 @@ class Delivery extends Model
         $next = $last !== null ? ((int) substr((string) $last, strlen($prefix))) + 1 : 1;
 
         return $prefix.str_pad((string) $next, 4, '0', STR_PAD_LEFT);
+    }
+
+    /** Nomor Packing List otomatis per bulan/tahun: `001/GCI/F/XII/2026`. */
+    public static function generatePackingListNo(?\DateTimeInterface $date = null): string
+    {
+        return self::generateMonthlyFormattedNumber('packing_list_no', 'GCI/F', $date);
+    }
+
+    /** Nomor Commercial Invoice otomatis per bulan/tahun: `001/GCI-ACC/F/XII/2026`. */
+    public static function generateInvoiceNo(?\DateTimeInterface $date = null): string
+    {
+        return self::generateMonthlyFormattedNumber('invoice_no', 'GCI-ACC/F', $date);
+    }
+
+    private static function generateMonthlyFormattedNumber(string $column, string $segment, ?\DateTimeInterface $date = null): string
+    {
+        $date = $date ?? now();
+        $romanMonths = [
+            1 => 'I', 2 => 'II', 3 => 'III', 4 => 'IV', 5 => 'V', 6 => 'VI',
+            7 => 'VII', 8 => 'VIII', 9 => 'IX', 10 => 'X', 11 => 'XI', 12 => 'XII',
+        ];
+        $roman = $romanMonths[(int) $date->format('n')] ?? 'I';
+        $suffix = '/'.$segment.'/'.$roman.'/'.$date->format('Y');
+
+        $existing = static::withTrashed()
+            ->where($column, 'like', '%'.$suffix)
+            ->pluck($column);
+
+        $maxSeq = 0;
+        foreach ($existing as $value) {
+            if (preg_match('/^(\d+)\//', trim((string) $value), $matches) === 1) {
+                $maxSeq = max($maxSeq, (int) $matches[1]);
+            }
+        }
+
+        return str_pad((string) ($maxSeq + 1), 3, '0', STR_PAD_LEFT).$suffix;
     }
 }

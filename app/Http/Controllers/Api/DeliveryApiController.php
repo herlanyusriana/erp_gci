@@ -100,6 +100,7 @@ class DeliveryApiController extends Controller
         $validated = $request->validate([
             'code' => ['required', 'string', 'max:1000'],
             'qty' => ['nullable', 'numeric', 'min:0'],
+            'part_id' => ['nullable', 'integer', 'exists:parts,id'],
         ]);
 
         try {
@@ -108,6 +109,7 @@ class DeliveryApiController extends Controller
                 $validated['code'],
                 $request->user()?->id,
                 isset($validated['qty']) ? (float) $validated['qty'] : null,
+                isset($validated['part_id']) ? (int) $validated['part_id'] : null,
             );
         } catch (ValidationException $e) {
             return $this->validationFailure($e);

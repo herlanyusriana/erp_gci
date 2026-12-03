@@ -531,6 +531,7 @@ class DeliveryTest extends TestCase
         $tag = 'TAG-SJ-'.uniqid();
         $stock = $this->fgStock($tag, 40);
         $delivery = $this->releasedDelivery($stock, 25, 'INV/SJ/001');
+        $part = $this->fgPart();
 
         $this->get(route('deliveries.print', $delivery))
             ->assertOk()
@@ -541,14 +542,24 @@ class DeliveryTest extends TestCase
 
         $this->get(route('deliveries.invoice', $delivery))
             ->assertOk()
+            ->assertSee('COMMERCIAL')
             ->assertSee('INVOICE')
             ->assertSee('INV/SJ/001')
-            ->assertSee($tag);
+            ->assertSee($part->part_number)
+            ->assertSee((string) $part->model)
+            ->assertSee('HWANG MINHA')
+            ->assertDontSee($tag);
 
         $this->get(route('deliveries.packing-list', $delivery))
             ->assertOk()
             ->assertSee('PACKING LIST')
-            ->assertSee($tag);
+            ->assertSee('/GCI/F/')
+            ->assertSee($part->part_number)
+            ->assertSee((string) $part->model)
+            ->assertSee('Net Weight')
+            ->assertSee('Gross Weight')
+            ->assertSee('HWANG MINHA')
+            ->assertDontSee($tag);
     }
 
     public function test_delivery_label_is_available_after_picking(): void
@@ -967,5 +978,189 @@ class DeliveryTest extends TestCase
         ]);
 
         return $delivery->fresh();
+    }
+
+    public function test_packing_list_and_invoice_numbers_auto_generate_when_blank_and_respect_manual_save(): void
+    {
+        $stock = $this->fgStock('TAG-AUTO-'.uniqid(), 20);
+        $delivery = $this->makeDelivery($stock, 10, null);
+        $delivery->items()->firstOrFail()->update([
+            'price' => 32245,
+            'total_price' => 322450,
+        ]);
+
+        $this->scanTrolley($delivery, (string) $stock->tag);
+        $this->passOqc($delivery);
+
+        $this->get(route('deliveries.packing-list', $delivery))
+            ->assertOk()
+            ->assertSee('PACKING LIST')
+            ->assertSee('001/GCI/F/');
+
+        $this->get(route('deliveries.invoice', $delivery))
+            ->assertOk()
+            ->assertSee('COMMERCIAL')
+            ->assertSee('001/GCI-ACC/F/')
+            ->assertSee('32,245')
+            ->assertSee('322,450');
+
+        $fresh = $delivery->fresh();
+        $this->assertMatchesRegularExpression('/^\d{3}\/GCI\/F\/[IVX]+\/\d{4}$/', (string) $fresh->packing_list_no);
+        $this->assertMatchesRegularExpression('/^\d{3}\/GCI-ACC\/F\/[IVX]+\/\d{4}$/', (string) $fresh->invoice_no);
+
+        // Simpan manual nomor & metadata dokumen sebelum CEISA dirilis tetap diizinkan.
+        $this->put(route('deliveries.documents.update', $fresh), [
+            'packing_list_no' => '041/GCI/F/XII/2026',
+            'invoice_no' => '053/GCI-ACC/F/XII/2026',
+            'lc_no' => 'LC-999',
+            'lc_bank' => 'KEB HANA BANK',
+            'port_of_loading' => 'TG. PRIOK',
+            'carrier' => 'EVERGREEN',
+            'document_remarks' => 'PRIORITAS KIRIM',
+        ])->assertRedirect();
+
+        $this->get(route('deliveries.invoice', $fresh))
+            ->assertOk()
+            ->assertSee('053/GCI-ACC/F/XII/2026')
+            ->assertSee('LC-999')
+            ->assertSee('KEB HANA BANK')
+            ->assertSee('TG. PRIOK')
+            ->assertSee('EVERGREEN')
+            ->assertSee('PRIORITAS KIRIM');
+    }
+
+    public function test_packing_list_calculates_net_and_gross_weight_from_bound_trolley_weights(): void
+    {
+        $partA = $this->fgPart();
+        $partA->update(['nett_weight' => 1.5]);
+
+        $partB = Part::create([
+            'part_number' => 'FG-SIBLING-'.uniqid(),
+            'part_name' => 'REINFORCE,ASSEMBLY',
+            'model' => 'OMEGA TEST',
+            'part_type_id' => $partA->part_type_id,
+            'uom' => 'PCS',
+            'nett_weight' => 0.5,
+            'is_active' => true,
+        ]);
+
+        Trolley::where('code', 'TRL-1')->update(['weight' => 50]);
+        Trolley::create([
+            'code' => 'TRL-2',
+            'type' => 'external',
+            'kind' => 'compbase',
+            'weight' => 65,
+            'is_active' => true,
+        ]);
+
+        $stockA = $this->fgStock('TAG-WA-'.uniqid(), 10);
+        $stockB = PartStock::create([
+            'part_id' => $partB->id,
+            'tag' => 'TAG-WB-'.uniqid(),
+            'qty' => 20,
+            'qty_unit' => 'PCS',
+            'location_code' => $this->machineLocation->code,
+            'received_at' => now(),
+        ]);
+
+        $delivery = $this->makeDelivery($stockA, 10, '053/GCI-ACC/F/XII/2026');
+        DeliveryItem::create([
+            'delivery_id' => $delivery->id,
+            'part_stock_id' => null,
+            'part_id' => $partB->id,
+            'tag' => null,
+            'qty' => 20,
+            'qty_unit' => 'PCS',
+            'sequence' => 2,
+            'is_picked' => false,
+        ]);
+
+        // Dua troli (50 Kg + 65 Kg = 115 Kg) diikat eksplisit ke partA; partB 0 troli.
+        $this->post(route('deliveries.scan', $delivery), [
+            'code' => 'TRL-1',
+            'part_id' => $partA->id,
+        ])->assertRedirect();
+        $this->post(route('deliveries.scan', $delivery), [
+            'code' => 'TRL-2',
+            'part_id' => $partA->id,
+        ])->assertRedirect();
+        $this->post(route('deliveries.scan', $delivery), ['code' => (string) $stockA->tag])->assertRedirect();
+        $this->post(route('deliveries.scan', $delivery), ['code' => (string) $stockB->tag])->assertRedirect();
+
+        $this->passOqc($delivery->fresh());
+
+        $summary = app(DeliveryService::class)->documentSummary($delivery->fresh());
+        $this->assertCount(2, $summary['rows']);
+
+        $rowA = collect($summary['rows'])->firstWhere('part_id', $partA->id);
+        $rowB = collect($summary['rows'])->firstWhere('part_id', $partB->id);
+
+        $this->assertSame(2, $rowA['rack_count']);
+        $this->assertEqualsWithDelta(15.0, $rowA['net_weight'], 0.01);
+        $this->assertEqualsWithDelta(130.0, $rowA['gross_weight'], 0.01);
+
+        $this->assertSame(0, $rowB['rack_count']);
+        $this->assertEqualsWithDelta(10.0, $rowB['net_weight'], 0.01);
+        $this->assertEqualsWithDelta(10.0, $rowB['gross_weight'], 0.01);
+
+        $this->assertSame(2, $summary['totals']['racks']);
+        $this->assertEqualsWithDelta(25.0, $summary['totals']['net_weight'], 0.01);
+        $this->assertEqualsWithDelta(140.0, $summary['totals']['gross_weight'], 0.01);
+
+        $this->get(route('deliveries.packing-list', $delivery))
+            ->assertOk()
+            ->assertSee('130.00')
+            ->assertSee('140.00');
+    }
+
+    public function test_api_scan_binds_trolley_to_specific_part_and_exposes_weight(): void
+    {
+        $partA = $this->fgPart();
+        $partB = Part::create([
+            'part_number' => 'FG-API-B-'.uniqid(),
+            'part_name' => 'PLATE ASSEMBLY,REAR',
+            'model' => 'VT 12',
+            'part_type_id' => $partA->part_type_id,
+            'uom' => 'PCS',
+            'is_active' => true,
+        ]);
+        $unrelated = Part::create([
+            'part_number' => 'FG-API-OUT-'.uniqid(),
+            'part_name' => 'OTHER PART',
+            'model' => 'OTHER',
+            'part_type_id' => $partA->part_type_id,
+            'uom' => 'PCS',
+            'is_active' => true,
+        ]);
+
+        Trolley::where('code', 'TRL-1')->update(['weight' => 57.5]);
+
+        $stockA = $this->fgStock('TAG-AA-'.uniqid(), 10);
+        $delivery = $this->makeDelivery($stockA, 10);
+        DeliveryItem::create([
+            'delivery_id' => $delivery->id,
+            'part_stock_id' => null,
+            'part_id' => $partB->id,
+            'tag' => null,
+            'qty' => 15,
+            'qty_unit' => 'PCS',
+            'sequence' => 2,
+            'is_picked' => false,
+        ]);
+
+        $this->postJson("/api/deliveries/{$delivery->id}/scan", [
+            'code' => 'TRL-1',
+            'part_id' => $partB->id,
+        ])
+            ->assertOk()
+            ->assertJsonPath('data.part_id', $partB->id)
+            ->assertJsonPath('data.context.trolleys.0.part_id', $partB->id)
+            ->assertJsonPath('data.context.trolleys.0.part_number', $partB->part_number)
+            ->assertJsonPath('data.context.trolleys.0.weight', 57.5);
+
+        $this->postJson("/api/deliveries/{$delivery->id}/scan", [
+            'code' => 'TRL-1',
+            'part_id' => $unrelated->id,
+        ])->assertStatus(422);
     }
 }

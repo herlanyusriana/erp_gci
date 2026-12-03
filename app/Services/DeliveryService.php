@@ -591,9 +591,14 @@ class DeliveryService
      *
      * @return array{scan_type: string, code: string, duplicate: bool, loading_complete: bool}
      */
-    public function recordScan(Delivery $delivery, string $raw, ?int $userId = null, ?float $qty = null): array
-    {
-        return DB::transaction(function () use ($delivery, $raw, $userId, $qty): array {
+    public function recordScan(
+        Delivery $delivery,
+        string $raw,
+        ?int $userId = null,
+        ?float $qty = null,
+        ?int $partId = null,
+    ): array {
+        return DB::transaction(function () use ($delivery, $raw, $userId, $qty, $partId): array {
             // Kunci dokumen supaya pemindaian terakhir dari APK dan tombol
             // "Pindahkan" di web tidak memotong stok bersamaan.
             $delivery = Delivery::query()->lockForUpdate()->findOrFail($delivery->id);
@@ -615,6 +620,9 @@ class DeliveryService
             }
 
             $resolved = $this->resolveScan($delivery, $raw);
+            $resolvedPartId = $resolved['scan_type'] === DeliveryScan::TYPE_TROLLEY
+                ? $this->resolveTrolleyPartId($delivery, $partId, $payload['part_id'] ?? null)
+                : null;
 
             $existing = $delivery->scans()
                 ->where('scan_type', $resolved['scan_type'])
@@ -622,9 +630,28 @@ class DeliveryService
                 ->first();
 
             if ($existing !== null) {
+                $shouldBindPart = $resolved['scan_type'] === DeliveryScan::TYPE_TROLLEY
+                    && $resolvedPartId !== null
+                    && ($existing->part_id === null || ($partId !== null && (int) $existing->part_id !== $resolvedPartId));
+
+                if ($shouldBindPart) {
+                    $existing->update(['part_id' => $resolvedPartId]);
+                    $fresh = $delivery->fresh();
+
+                    return [
+                        'scan_type' => $resolved['scan_type'],
+                        'code' => $resolved['code'],
+                        'part_id' => $resolvedPartId,
+                        'duplicate' => false,
+                        'loading_complete' => $fresh->loadingComplete(),
+                        'status' => (string) $fresh->status,
+                    ];
+                }
+
                 return [
                     'scan_type' => $resolved['scan_type'],
                     'code' => $resolved['code'],
+                    'part_id' => $existing->part_id !== null ? (int) $existing->part_id : null,
                     'duplicate' => true,
                     'loading_complete' => $delivery->loadingComplete(),
                     'status' => (string) $delivery->status,
@@ -640,6 +667,7 @@ class DeliveryService
                 'scan_type' => $resolved['scan_type'],
                 'code' => $resolved['code'],
                 'part_stock_id' => $resolved['part_stock_id'],
+                'part_id' => $resolvedPartId,
                 'qty' => $scanQty,
                 'scanned_by' => $userId,
                 'scanned_at' => now(),
@@ -657,6 +685,7 @@ class DeliveryService
             return [
                 'scan_type' => $resolved['scan_type'],
                 'code' => $resolved['code'],
+                'part_id' => $resolvedPartId,
                 'duplicate' => false,
                 'loading_complete' => $fresh->loadingComplete(),
                 'status' => (string) $fresh->status,
@@ -1413,16 +1442,45 @@ class DeliveryService
                     'scanned_at' => $scan->created_at?->toIso8601String(),
                 ])
                 ->all(),
-            'trolleys' => $delivery->scans()
-                ->where('scan_type', DeliveryScan::TYPE_TROLLEY)
-                ->orderBy('id')
-                ->get()
-                ->map(fn (DeliveryScan $scan): array => [
-                    'code' => (string) $scan->code,
-                    'qc_status' => $scan->qc_status,
-                    'qc_notes' => $scan->qc_notes,
-                ])
-                ->all(),
+            'trolleys' => (function () use ($delivery): array {
+                $scans = $delivery->scans()
+                    ->where('scan_type', DeliveryScan::TYPE_TROLLEY)
+                    ->with('part:id,part_number,part_name,model')
+                    ->orderBy('id')
+                    ->get();
+
+                $upperCodes = $scans
+                    ->pluck('code')
+                    ->map(fn (string $c): string => strtoupper(trim($c)))
+                    ->filter(fn (string $c): bool => $c !== '')
+                    ->unique()
+                    ->values();
+
+                $trolleysByCode = $upperCodes->isEmpty()
+                    ? collect()
+                    : Trolley::query()
+                        ->whereRaw('UPPER(code) IN ('.implode(',', array_fill(0, $upperCodes->count(), '?')).')', $upperCodes->all())
+                        ->get(['code', 'weight'])
+                        ->keyBy(fn (Trolley $t): string => strtoupper(trim((string) $t->code)));
+
+                return $scans
+                    ->map(function (DeliveryScan $scan) use ($trolleysByCode): array {
+                        $master = $trolleysByCode->get(strtoupper(trim((string) $scan->code)));
+
+                        return [
+                            'id' => (int) $scan->id,
+                            'code' => (string) $scan->code,
+                            'part_id' => $scan->part_id !== null ? (int) $scan->part_id : null,
+                            'part_number' => $scan->part?->part_number,
+                            'part_name' => $scan->part?->part_name,
+                            'model' => $scan->part?->model,
+                            'weight' => round((float) ($master?->weight ?? 50.0), 3),
+                            'qc_status' => $scan->qc_status,
+                            'qc_notes' => $scan->qc_notes,
+                        ];
+                    })
+                    ->all();
+            })(),
             'trolley_codes' => $delivery->scans()
                 ->where('scan_type', DeliveryScan::TYPE_TROLLEY)
                 ->orderBy('id')
@@ -1554,6 +1612,7 @@ class DeliveryService
                 'kind_label' => $trolley->kindLabel(),
                 'location' => $trolley->location,
                 'capacity' => $trolley->capacity,
+                'weight' => round((float) ($trolley->weight ?? 50.0), 3),
             ])
             ->values()
             ->all();
@@ -1604,10 +1663,10 @@ class DeliveryService
     }
 
     /**
-     * Simpan dokumen kepabeanan. No. PEN/AJU hanya boleh diisi setelah data
-     * dirilis ke CEISA.
+     * Simpan dokumen kepabeanan dan metadata dokumen pengiriman resmi.
+     * No. PEN/AJU hanya boleh diisi setelah data dirilis ke CEISA.
      *
-     * @param  array{pen_no?: string|null, aju_no?: string|null, invoice_no?: string|null}  $data
+     * @param  array<string, mixed>  $data
      */
     public function saveDocuments(Delivery $delivery, array $data, ?int $userId = null): void
     {
@@ -1626,14 +1685,358 @@ class DeliveryService
             ]);
         }
 
-        $delivery->update([
-            'pen_no' => $penNo !== '' ? $penNo : null,
-            'aju_no' => $ajuNo !== '' ? $ajuNo : null,
-            'invoice_no' => array_key_exists('invoice_no', $data)
-                ? (trim((string) $data['invoice_no']) !== '' ? trim((string) $data['invoice_no']) : null)
-                : $delivery->invoice_no,
+        $trimOrNull = static function (mixed $value): ?string {
+            $s = trim((string) ($value ?? ''));
+
+            return $s !== '' ? $s : null;
+        };
+
+        $updates = [
             'updated_by' => $userId,
+        ];
+
+        foreach ([
+            'pen_no',
+            'aju_no',
+            'invoice_no',
+            'packing_list_no',
+            'lc_no',
+            'lc_bank',
+            'port_of_loading',
+            'carrier',
+            'document_remarks',
+        ] as $field) {
+            if (array_key_exists($field, $data)) {
+                $updates[$field] = $trimOrNull($data[$field]);
+            }
+        }
+
+        if (array_key_exists('sailing_date', $data)) {
+            $sailing = trim((string) ($data['sailing_date'] ?? ''));
+            $updates['sailing_date'] = $sailing !== '' ? Carbon::parse($sailing)->toDateString() : null;
+        }
+
+        $delivery->update($updates);
+    }
+
+    /**
+     * Isi otomatis `packing_list_no` & `invoice_no` saat masih kosong sebelum cetak.
+     */
+    public function ensureDocumentNumbers(Delivery $delivery): void
+    {
+        if (trim((string) $delivery->packing_list_no) !== '' && trim((string) $delivery->invoice_no) !== '') {
+            return;
+        }
+
+        DB::transaction(function () use ($delivery): void {
+            $locked = Delivery::query()->lockForUpdate()->findOrFail($delivery->id);
+            $updates = [];
+
+            if (trim((string) $locked->packing_list_no) === '') {
+                $updates['packing_list_no'] = Delivery::generatePackingListNo($locked->delivery_date);
+            }
+
+            if (trim((string) $locked->invoice_no) === '') {
+                $updates['invoice_no'] = Delivery::generateInvoiceNo($locked->delivery_date);
+            }
+
+            if ($updates !== []) {
+                $locked->update($updates);
+            }
+        });
+
+        $delivery->refresh();
+    }
+
+    /**
+     * Profil shipper & penanda tangan resmi dari ConfigMaster.
+     *
+     * @return array{name: string, npwp: string, address: string, phone: string, fax: string, director_name: string}
+     */
+    public function shipperProfile(): array
+    {
+        return [
+            'name' => (string) ConfigMaster::getValue('SYSTEM', 'company_name', 'PT.GEUM CHEON INDO'),
+            'npwp' => (string) ConfigMaster::getValue('SYSTEM', 'company_npwp', '02.006.378.0.415.000'),
+            'address' => (string) ConfigMaster::getValue('SYSTEM', 'company_address', "Jl. Raya Serang KM. 12 DS. Sukadamai\nTangerang"),
+            'phone' => (string) ConfigMaster::getValue('SYSTEM', 'company_phone', '(021) 59400240, 59402454'),
+            'fax' => (string) ConfigMaster::getValue('SYSTEM', 'company_fax', '59401224'),
+            'director_name' => (string) ConfigMaster::getValue('SYSTEM', 'director_name', 'HWANG MINHA'),
+        ];
+    }
+
+    /**
+     * Ringkasan data resmi Packing List & Commercial Invoice.
+     *
+     * Mengelompokkan item DO per part, menghitung rack dari scan troli
+     * (`delivery_scans.part_id`, atau fallback jenis troli / baris pertama),
+     * dan menghitung Net Weight (`qty * parts.nett_weight`) + Gross Weight
+     * (`net_weight + sum(trolleys.weight)`).
+     *
+     * @param  array<string, mixed>  $overrides
+     * @return array<string, mixed>
+     */
+    public function documentSummary(Delivery $delivery, array $overrides = []): array
+    {
+        $delivery->loadMissing([
+            'customer',
+            'items.part:id,part_number,part_name,model,nett_weight',
         ]);
+
+        $grouped = $delivery->items
+            ->sortBy('sequence')
+            ->groupBy('part_id');
+
+        $partIds = $grouped->keys()->map(fn ($id): int => (int) $id)->values()->all();
+
+        $currenciesByPart = $partIds === [] || ! $delivery->customer_id
+            ? collect()
+            : CustomerPrice::query()
+                ->where('customer_id', $delivery->customer_id)
+                ->whereIn('part_id', $partIds)
+                ->where('is_active', true)
+                ->orderByDesc('id')
+                ->get(['part_id', 'currency'])
+                ->unique('part_id')
+                ->mapWithKeys(fn (CustomerPrice $cp): array => [
+                    (int) $cp->part_id => strtoupper((string) ($cp->currency ?: 'IDR')),
+                ]);
+
+        $trolleyScans = $delivery->scans()
+            ->where('scan_type', DeliveryScan::TYPE_TROLLEY)
+            ->orderBy('id')
+            ->get();
+
+        $upperCodes = $trolleyScans
+            ->pluck('code')
+            ->map(fn (string $c): string => strtoupper(trim($c)))
+            ->filter(fn (string $c): bool => $c !== '')
+            ->unique()
+            ->values();
+
+        $trolleysByCode = $upperCodes->isEmpty()
+            ? collect()
+            : Trolley::query()
+                ->whereRaw('UPPER(code) IN ('.implode(',', array_fill(0, $upperCodes->count(), '?')).')', $upperCodes->all())
+                ->get(['code', 'weight', 'kind'])
+                ->keyBy(fn (Trolley $t): string => strtoupper(trim((string) $t->code)));
+
+        $rackCountByPart = [];
+        $rackWeightByPart = [];
+
+        foreach ($trolleyScans as $scan) {
+            if ($partIds === []) {
+                continue;
+            }
+
+            $master = $trolleysByCode->get(strtoupper(trim((string) $scan->code)));
+            $trolleyWeight = (float) ($master?->weight ?? 50.0);
+
+            $targetPartId = null;
+            if ($scan->part_id !== null && in_array((int) $scan->part_id, $partIds, true)) {
+                $targetPartId = (int) $scan->part_id;
+            } elseif ($master?->kind) {
+                foreach ($grouped as $partId => $rows) {
+                    $part = $rows->first()->part;
+                    if ($this->matchesTrolleyKind($master->kind, $part?->part_name, $part?->model)) {
+                        $targetPartId = (int) $partId;
+                        break;
+                    }
+                }
+            }
+
+            $targetPartId ??= $partIds[0];
+            $rackCountByPart[$targetPartId] = ($rackCountByPart[$targetPartId] ?? 0) + 1;
+            $rackWeightByPart[$targetPartId] = ($rackWeightByPart[$targetPartId] ?? 0.0) + $trolleyWeight;
+        }
+
+        $rows = [];
+        $sumQty = 0.0;
+        $sumNetExact = 0.0;
+        $sumGrossExact = 0.0;
+        $sumAmountExact = 0.0;
+        $primaryCurrency = 'IDR';
+        $currencySelected = false;
+        $index = 0;
+
+        foreach ($grouped as $partId => $partRows) {
+            $index++;
+            $pid = (int) $partId;
+            $first = $partRows->first();
+            $part = $first->part;
+
+            $qty = (float) $partRows->sum('qty');
+            $rawUom = trim((string) ($first->qty_unit ?? 'PCS'));
+            $uomDisplay = match (strtoupper($rawUom)) {
+                'PCS', 'PC', '' => 'Pcs',
+                'KG', 'KGM' => 'Kg',
+                default => ucfirst(strtolower($rawUom)),
+            };
+
+            $unitNett = (float) ($part?->nett_weight ?? 0.0);
+            $netExact = $qty * $unitNett;
+            $trolleyWeight = (float) ($rackWeightByPart[$pid] ?? 0.0);
+            $grossExact = $netExact + $trolleyWeight;
+            $racks = (int) ($rackCountByPart[$pid] ?? 0);
+
+            $pricedRow = $partRows->first(fn ($r) => $r->price !== null);
+            $unitPrice = $pricedRow !== null ? (float) $pricedRow->price : 0.0;
+            $amountExact = $partRows->sum(function ($r) use ($unitPrice): float {
+                if ($r->total_price !== null) {
+                    return (float) $r->total_price;
+                }
+
+                return (float) $r->qty * ($r->price !== null ? (float) $r->price : $unitPrice);
+            });
+
+            $currency = (string) ($currenciesByPart->get($pid) ?? 'IDR');
+            if (! $currencySelected && $currency !== '') {
+                $primaryCurrency = $currency;
+                $currencySelected = true;
+            }
+
+            $partName = trim((string) ($part?->part_name ?? ''));
+            $model = trim((string) ($part?->model ?? ''));
+            $description = $model !== '' ? "{$partName} - {$model}" : $partName;
+
+            $sumQty += $qty;
+            $sumNetExact += $netExact;
+            $sumGrossExact += $grossExact;
+            $sumAmountExact += $amountExact;
+
+            $rows[] = [
+                'no' => $index,
+                'part_id' => $pid,
+                'part_number' => (string) ($part?->part_number ?? ''),
+                'part_name' => $partName,
+                'model' => $model,
+                'description' => $description,
+                'rack_count' => $racks,
+                'rack_weight' => round($trolleyWeight, 2),
+                'qty' => round($qty, 4),
+                'uom' => $uomDisplay,
+                'unit_nett_weight' => round($unitNett, 6),
+                'net_weight' => round($netExact, 2),
+                'gross_weight' => round($grossExact, 2),
+                'unit_price' => $unitPrice,
+                'amount' => $amountExact,
+                'currency' => $currency,
+            ];
+        }
+
+        $override = static function (string $key, ?string $fallback = null) use ($overrides): string {
+            if (array_key_exists($key, $overrides)) {
+                return trim((string) ($overrides[$key] ?? ''));
+            }
+
+            return trim((string) ($fallback ?? ''));
+        };
+
+        $formatDateValue = static function (?string $raw, ?Carbon $fallback): string {
+            $value = trim((string) ($raw ?? ''));
+            if ($value === '') {
+                return $fallback?->format('j M Y') ?? '';
+            }
+
+            if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $value)) {
+                return Carbon::parse($value)->format('j M Y');
+            }
+
+            return $value;
+        };
+
+        $shipper = $this->shipperProfile();
+        if (array_key_exists('director_name', $overrides) && trim((string) $overrides['director_name']) !== '') {
+            $shipper['director_name'] = trim((string) $overrides['director_name']);
+        }
+
+        return [
+            'shipper' => $shipper,
+            'meta' => [
+                'packing_list_no' => $override('packing_list_no', $delivery->packing_list_no),
+                'invoice_no' => $override('invoice_no', $delivery->invoice_no),
+                'doc_date' => $formatDateValue($overrides['doc_date'] ?? null, $delivery->delivery_date),
+                'doc_date_input' => array_key_exists('doc_date', $overrides)
+                    ? (string) $overrides['doc_date']
+                    : ($delivery->delivery_date?->format('Y-m-d') ?? ''),
+                'sailing_date' => $formatDateValue($overrides['sailing_date'] ?? null, $delivery->sailing_date ?? $delivery->delivery_date),
+                'sailing_date_input' => array_key_exists('sailing_date', $overrides)
+                    ? (string) $overrides['sailing_date']
+                    : (($delivery->sailing_date ?? $delivery->delivery_date)?->format('Y-m-d') ?? ''),
+                'port_of_loading' => $override('port_of_loading', $delivery->port_of_loading ?: '**********'),
+                'final_destination' => $override('final_destination', $delivery->customer?->customer_name ?? ''),
+                'carrier' => $override('carrier', $delivery->carrier),
+                'buyer' => $override('buyer', 'Same As Consignee'),
+                'notify_party' => $override('notify_party', 'Same As Above'),
+                'lc_no' => $override('lc_no', $delivery->lc_no),
+                'lc_bank' => $override('lc_bank', $delivery->lc_bank),
+                'remarks' => $override('remarks', $delivery->document_remarks ?: '-'),
+            ],
+            'rows' => $rows,
+            'totals' => [
+                'racks' => array_sum($rackCountByPart),
+                'qty' => round($sumQty, 4),
+                'uom' => $rows[0]['uom'] ?? 'Pcs',
+                'net_weight' => round($sumNetExact, 2),
+                'gross_weight' => round($sumGrossExact, 2),
+                'amount' => $sumAmountExact,
+                'currency' => $primaryCurrency,
+            ],
+        ];
+    }
+
+    private function resolveTrolleyPartId(Delivery $delivery, ?int $explicitPartId, mixed $payloadPartId): ?int
+    {
+        $candidate = $explicitPartId;
+        if ($candidate === null && is_numeric($payloadPartId)) {
+            $candidate = (int) $payloadPartId;
+        }
+
+        if ($candidate !== null && $candidate > 0) {
+            $exists = $delivery->items()->where('part_id', $candidate)->exists();
+            if (! $exists) {
+                throw ValidationException::withMessages([
+                    'part_id' => __('Part yang dipilih tidak ada dalam pengiriman ini.'),
+                ]);
+            }
+
+            return $candidate;
+        }
+
+        $distinctPartIds = $delivery->items()
+            ->distinct()
+            ->pluck('part_id')
+            ->filter()
+            ->map(fn ($id): int => (int) $id)
+            ->values();
+
+        if ($distinctPartIds->count() === 1) {
+            return $distinctPartIds->first();
+        }
+
+        return null;
+    }
+
+    private function matchesTrolleyKind(?string $kind, ?string $partName, ?string $model): bool
+    {
+        $k = strtolower(trim((string) $kind));
+        if ($k === '') {
+            return false;
+        }
+
+        $haystack = strtolower(trim(($partName ?? '').' '.($model ?? '')));
+
+        return match ($k) {
+            'reinforce' => str_contains($haystack, 'reinforce'),
+            'backplate' => str_contains($haystack, 'backplate')
+                || str_contains($haystack, 'back plate')
+                || str_contains($haystack, 'plate assembly'),
+            'compbase' => str_contains($haystack, 'compbase')
+                || str_contains($haystack, 'comp base')
+                || str_contains($haystack, 'compressor')
+                || str_contains($haystack, 'base assembly'),
+            default => str_contains($haystack, $k),
+        };
     }
 
     /** Kode lokasi bertipe area pengiriman. */

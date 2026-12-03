@@ -60,7 +60,8 @@ class DeliveryController extends Controller
 
         $delivery->load([
             'customer',
-            'items.part:id,part_number,part_name,model',
+            'items.part:id,part_number,part_name,model,nett_weight',
+            'scans.part:id,part_number,part_name,model',
             'scans.scanner:id,name',
         ]);
 
@@ -162,6 +163,7 @@ class DeliveryController extends Controller
         $validated = $request->validate([
             'code' => ['required', 'string', 'max:1000'],
             'qty' => ['nullable', 'numeric', 'min:0.0001'],
+            'part_id' => ['nullable', 'integer', 'exists:parts,id'],
         ]);
 
         $this->deliveryService->recordScan(
@@ -169,6 +171,7 @@ class DeliveryController extends Controller
             $validated['code'],
             $request->user()?->id,
             isset($validated['qty']) ? (float) $validated['qty'] : null,
+            isset($validated['part_id']) ? (int) $validated['part_id'] : null,
         );
 
         return back()->with('success', __('Hasil pindai tersimpan.'));
@@ -213,7 +216,7 @@ class DeliveryController extends Controller
         return back();
     }
 
-    /** Simpan No. PEN / AJU / Invoice sebelum submit. */
+    /** Simpan No. PEN / AJU / Invoice / Packing List & metadata dokumen sebelum submit. */
     public function updateDocuments(Request $request, Delivery $delivery): RedirectResponse
     {
         Gate::authorize('update', $delivery);
@@ -222,6 +225,13 @@ class DeliveryController extends Controller
             'pen_no' => ['nullable', 'string', 'max:255'],
             'aju_no' => ['nullable', 'string', 'max:255'],
             'invoice_no' => ['nullable', 'string', 'max:255'],
+            'packing_list_no' => ['nullable', 'string', 'max:255'],
+            'lc_no' => ['nullable', 'string', 'max:255'],
+            'lc_bank' => ['nullable', 'string', 'max:255'],
+            'port_of_loading' => ['nullable', 'string', 'max:255'],
+            'carrier' => ['nullable', 'string', 'max:255'],
+            'sailing_date' => ['nullable', 'date'],
+            'document_remarks' => ['nullable', 'string', 'max:1000'],
         ]);
 
         $this->deliveryService->saveDocuments($delivery, $validated, $request->user()?->id);
@@ -305,8 +315,8 @@ class DeliveryController extends Controller
         );
     }
 
-    /** Invoice — hanya setelah dokumen dirilis. */
-    public function printInvoice(Delivery $delivery)
+    /** Invoice — cetak commercial invoice (otomatis mengisi nomor bila kosong). */
+    public function printInvoice(Request $request, Delivery $delivery)
     {
         Gate::authorize('view', $delivery);
 
@@ -316,25 +326,61 @@ class DeliveryController extends Controller
             $this->deliveryService->syncPricesFromMaster($delivery, onlyMissing: true);
         }
 
-        $delivery->load(['customer', 'items.part:id,part_number,part_name,model']);
+        $this->deliveryService->ensureDocumentNumbers($delivery);
 
-        $companyName = (string) ConfigMaster::getValue('SYSTEM', 'company_name', 'PT. GEUM CHEON INDO');
+        $summary = $this->deliveryService->documentSummary($delivery, $request->only([
+            'invoice_no',
+            'packing_list_no',
+            'doc_date',
+            'port_of_loading',
+            'final_destination',
+            'carrier',
+            'sailing_date',
+            'buyer',
+            'notify_party',
+            'lc_no',
+            'lc_bank',
+            'remarks',
+            'director_name',
+        ]));
 
-        return view('deliveries.invoice', compact('delivery', 'companyName'));
+        return view('deliveries.invoice', [
+            'delivery' => $delivery,
+            'summary' => $summary,
+            'companyName' => $summary['shipper']['name'],
+        ]);
     }
 
-    /** Packing list — hanya setelah dokumen dirilis. */
-    public function printPackingList(Delivery $delivery)
+    /** Packing list — cetak packing list resmi dengan berat troli/rack. */
+    public function printPackingList(Request $request, Delivery $delivery)
     {
         Gate::authorize('view', $delivery);
 
         abort_unless($delivery->documentsPrintable(), 403, __('Dokumen dicetak setelah OQC lolos.'));
 
-        $delivery->load(['customer', 'items.part:id,part_number,part_name,model']);
+        $this->deliveryService->ensureDocumentNumbers($delivery);
 
-        $companyName = (string) ConfigMaster::getValue('SYSTEM', 'company_name', 'PT. GEUM CHEON INDO');
+        $summary = $this->deliveryService->documentSummary($delivery, $request->only([
+            'invoice_no',
+            'packing_list_no',
+            'doc_date',
+            'port_of_loading',
+            'final_destination',
+            'carrier',
+            'sailing_date',
+            'buyer',
+            'notify_party',
+            'lc_no',
+            'lc_bank',
+            'remarks',
+            'director_name',
+        ]));
 
-        return view('deliveries.packing-list', compact('delivery', 'companyName'));
+        return view('deliveries.packing-list', [
+            'delivery' => $delivery,
+            'summary' => $summary,
+            'companyName' => $summary['shipper']['name'],
+        ]);
     }
 
     /**

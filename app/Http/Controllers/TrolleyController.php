@@ -54,6 +54,7 @@ class TrolleyController extends Controller
     public function store(Request $request): RedirectResponse
     {
         $data = $request->validate($this->rules($request));
+        $data['weight'] = $data['weight'] ?? 50;
 
         Trolley::create($data + ['synced_at' => now()]);
 
@@ -65,6 +66,7 @@ class TrolleyController extends Controller
     public function update(Request $request, Trolley $trolley): RedirectResponse
     {
         $data = $request->validate($this->rules($request, $trolley));
+        $data['weight'] = $data['weight'] ?? 50;
 
         $trolley->update($data);
 
@@ -128,6 +130,7 @@ class TrolleyController extends Controller
             'type' => ['required', Rule::in(Trolley::TYPES)],
             'kind' => ['nullable', Rule::in(Trolley::KINDS)],
             'capacity' => ['nullable', 'integer', 'min:0', 'max:1000000'],
+            'weight' => ['nullable', 'numeric', 'min:0', 'max:10000'],
             'location' => ['nullable', 'string', 'max:100'],
             'notes' => ['nullable', 'string', 'max:255'],
             'is_active' => ['sometimes', 'boolean'],

@@ -12,7 +12,7 @@ class DeliveryScan extends Model
     public const TYPE_TAG = 'tag';
 
     protected $fillable = [
-        'delivery_id', 'scan_type', 'code', 'part_stock_id', 'qty', 'deducted_qty', 'origin_location_code',
+        'delivery_id', 'scan_type', 'code', 'part_stock_id', 'part_id', 'qty', 'deducted_qty', 'origin_location_code',
         'qc_status', 'qc_notes', 'qc_checked_at', 'qc_checked_by',
         'scanned_by', 'scanned_at',
     ];
@@ -32,6 +32,11 @@ class DeliveryScan extends Model
     public function partStock(): BelongsTo
     {
         return $this->belongsTo(PartStock::class);
+    }
+
+    public function part(): BelongsTo
+    {
+        return $this->belongsTo(Part::class);
     }
 
     public function scanner(): BelongsTo

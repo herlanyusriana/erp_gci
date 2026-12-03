@@ -64,6 +64,7 @@ class TrolleyMasterTest extends TestCase
             'type' => 'internal',
             'kind' => 'compbase',
             'capacity' => 12,
+            'weight' => 62.5,
             'location' => 'GCI',
             'notes' => 'Troli baru',
             'is_active' => true,
@@ -72,17 +73,20 @@ class TrolleyMasterTest extends TestCase
         $trolley = Trolley::where('code', 'TRL-NEW')->firstOrFail();
         $this->assertSame('internal', $trolley->type);
         $this->assertSame(12, $trolley->capacity);
+        $this->assertEqualsWithDelta(62.5, (float) $trolley->weight, 0.001);
         $this->assertNotNull($trolley->synced_at);
 
         $this->put(route('trolleys.update', $trolley), [
             'code' => 'TRL-NEW',
             'type' => 'external',
             'kind' => 'backplate',
+            'weight' => 48.0,
             'is_active' => false,
         ])->assertRedirect(route('trolleys.index'));
 
         $trolley->refresh();
         $this->assertSame('external', $trolley->type);
+        $this->assertEqualsWithDelta(48.0, (float) $trolley->weight, 0.001);
         $this->assertFalse($trolley->is_active);
     }
 

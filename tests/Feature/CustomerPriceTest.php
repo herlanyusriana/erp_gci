@@ -289,9 +289,12 @@ class CustomerPriceTest extends TestCase
 
         $this->get(route('deliveries.invoice', $delivery))
             ->assertOk()
-            ->assertSee('7.500,00')
-            ->assertSee('30.000,00')
-            ->assertSee((string) $stock->tag);
+            ->assertSee('COMMERCIAL')
+            ->assertSee('INVOICE')
+            ->assertSee('7,500')
+            ->assertSee('30,000')
+            ->assertSee($this->fg->part_number)
+            ->assertDontSee((string) $stock->tag);
     }
 
     public function test_changing_prices_requires_permission(): void

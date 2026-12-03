@@ -20,6 +20,7 @@ interface Trolley {
     type: string;
     kind: string | null;
     capacity: number | null;
+    weight: number | null;
     location: string | null;
     notes: string | null;
     is_active: boolean;
@@ -70,6 +71,7 @@ const form = useForm({
     type: 'external',
     kind: '' as string,
     capacity: '' as number | '',
+    weight: 50 as number | '',
     location: '',
     notes: '',
     is_active: true,
@@ -83,6 +85,7 @@ function openCreate() {
     form.reset();
     form.clearErrors();
     form.type = 'external';
+    form.weight = 50;
     form.is_active = true;
     showForm.value = true;
 }
@@ -94,6 +97,7 @@ function openEdit(trolley: Trolley) {
     form.type = trolley.type || 'external';
     form.kind = trolley.kind ?? '';
     form.capacity = trolley.capacity ?? '';
+    form.weight = trolley.weight ?? 50;
     form.location = trolley.location ?? '';
     form.notes = trolley.notes ?? '';
     form.is_active = trolley.is_active;
@@ -224,6 +228,7 @@ function submitImport() {
                             <th scope="col" class="px-4 py-3">{{ t('trolley.type') }}</th>
                             <th scope="col" class="px-4 py-3">{{ t('trolley.kind') }}</th>
                             <th scope="col" class="px-4 py-3 text-right">{{ t('trolley.capacity') }}</th>
+                            <th scope="col" class="px-4 py-3 text-right">{{ t('trolley.weight') }}</th>
                             <th scope="col" class="px-4 py-3">{{ t('trolley.location') }}</th>
                             <th scope="col" class="px-4 py-3">{{ t('trolley.status') }}</th>
                             <th scope="col" class="px-4 py-3 text-right">{{ t('trolley.actions') }}</th>
@@ -235,6 +240,7 @@ function submitImport() {
                             <td class="px-4 py-3 text-ink-secondary">{{ trolley.type ?? '—' }}</td>
                             <td class="px-4 py-3 text-ink-primary">{{ kindLabel(trolley.kind) }}</td>
                             <td class="px-4 py-3 text-right tabular-nums text-ink-secondary">{{ trolley.capacity ?? '—' }}</td>
+                            <td class="px-4 py-3 text-right tabular-nums text-ink-secondary">{{ trolley.weight ?? 50 }} Kg</td>
                             <td class="px-4 py-3 text-ink-secondary">{{ trolley.location ?? '—' }}</td>
                             <td class="px-4 py-3">
                                 <StatusBadge :tone="trolley.is_active ? 'success' : 'warning'">
@@ -249,7 +255,7 @@ function submitImport() {
                             </td>
                         </tr>
                         <tr v-if="trolleys.data.length === 0">
-                            <td colspan="7" class="px-4 py-12 text-center text-sm text-ink-secondary">{{ t('trolley.empty') }}</td>
+                            <td colspan="8" class="px-4 py-12 text-center text-sm text-ink-secondary">{{ t('trolley.empty') }}</td>
                         </tr>
                     </tbody>
                 </table>
@@ -318,6 +324,20 @@ function submitImport() {
                             class="mt-1 w-full rounded-lg border-borderline bg-surface px-3 py-2 text-right text-sm tabular-nums text-ink-primary focus:border-primary focus:ring-primary"
                         />
                         <InputError :message="form.errors.capacity" class="mt-1" />
+                    </div>
+
+                    <div>
+                        <label class="text-xs font-semibold text-ink-secondary" for="trolley-weight">{{ t('trolley.weight') }}</label>
+                        <input
+                            id="trolley-weight"
+                            v-model="form.weight"
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            class="mt-1 w-full rounded-lg border-borderline bg-surface px-3 py-2 text-right text-sm tabular-nums text-ink-primary focus:border-primary focus:ring-primary"
+                        />
+                        <p class="mt-1 text-xs text-ink-secondary">{{ t('trolley.weightHint') }}</p>
+                        <InputError :message="form.errors.weight" class="mt-1" />
                     </div>
 
                     <div>

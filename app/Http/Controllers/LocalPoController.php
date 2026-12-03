@@ -84,7 +84,7 @@ class LocalPoController extends Controller
         $request->merge(['po_no' => strtoupper(trim((string) $request->input('po_no', '')))]);
 
         $validated = $this->validateOrRemap($request, [
-            'po_no' => ['required', 'string', 'max:255', Rule::unique('purchase_orders', 'po_no')],
+            'po_no' => ['required', 'string', 'max:255', Rule::unique('purchase_orders', 'po_no')->withoutTrashed()],
             'po_date' => ['required', 'date'],
             'supplier_id' => ['required', Rule::exists('suppliers', 'id')->where('source', Supplier::SOURCE_LOCAL)->where('is_active', true)],
             'status' => ['nullable', 'in:draft,confirmed,cancelled'],
@@ -186,7 +186,7 @@ class LocalPoController extends Controller
         $request->merge(['po_no' => strtoupper(trim((string) $request->input('po_no', '')))]);
 
         $validated = $this->validateOrRemap($request, [
-            'po_no' => ['required', 'string', 'max:255', Rule::unique('purchase_orders', 'po_no')->ignore($po->id)],
+            'po_no' => ['required', 'string', 'max:255', Rule::unique('purchase_orders', 'po_no')->withoutTrashed()->ignore($po->id)],
             'po_date' => ['required', 'date'],
             'supplier_id' => ['required', Rule::exists('suppliers', 'id')->where('source', Supplier::SOURCE_LOCAL)],
             'status' => ['nullable', 'in:draft,confirmed,cancelled'],

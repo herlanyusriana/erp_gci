@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\Part;
 use App\Models\PartPrice;
 use App\Models\PartSubstitute;
+use App\Models\PurchaseOrder;
 use App\Models\Supplier;
 use App\Models\User;
 use Illuminate\Foundation\Http\Middleware\ValidateCsrfToken;
@@ -135,5 +136,66 @@ class PurchaseOrderSupplierPartTest extends TestCase
             ->assertSessionDoesntHaveErrors('items.3.part_id');
 
         $this->assertDatabaseMissing('purchase_orders', ['po_no' => 'PO-UID-001']);
+    }
+
+    public function test_soft_deleted_po_number_can_be_reused_while_active_duplicate_is_rejected(): void
+    {
+        $supplier = Supplier::create([
+            'supplier_code' => 'SUP-PO-REUSE',
+            'supplier_name' => 'PO Reuse Supplier',
+            'source' => Supplier::SOURCE_IMPORT,
+            'is_active' => true,
+        ]);
+        $part = Part::where('part_number', 'CBKG07256C')->firstOrFail();
+
+        PartSubstitute::create([
+            'part_id' => $part->id,
+            'substitute_part_id' => $part->id,
+            'supplier_id' => $supplier->id,
+            'is_active' => true,
+        ]);
+
+        $payload = [
+            'po_no' => 'PO/0926/00310',
+            'supplier_id' => $supplier->id,
+            'status' => 'draft',
+            'items' => [[
+                'uid' => 1,
+                'part_id' => $part->id,
+                'qty' => 10,
+                'unit' => 'PCS',
+            ]],
+        ];
+
+        $this->post(route('purchase-orders.store'), $payload)
+            ->assertSessionHasNoErrors()
+            ->assertRedirect();
+
+        $firstPo = PurchaseOrder::where('po_no', 'PO/0926/00310')->firstOrFail();
+
+        // Duplikat terhadap PO yang masih aktif tetap ditolak.
+        $this->post(route('purchase-orders.store'), $payload)
+            ->assertSessionHasErrors('po_no');
+
+        // Setelah dihapus (soft delete), PO hilang dari pencarian dan nomornya boleh dipakai ulang.
+        $this->delete(route('purchase-orders.destroy', $firstPo))
+            ->assertRedirect(route('purchase-orders.index'));
+
+        $this->assertSoftDeleted('purchase_orders', ['id' => $firstPo->id]);
+
+        $this->get(route('purchase-orders.index', ['search' => 'PO/0926/00310']))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Incoming/PurchaseOrder/Index')
+                ->where('purchaseOrders.data', fn ($rows) => collect($rows)->isEmpty()));
+
+        $this->post(route('purchase-orders.store'), array_merge($payload, [
+            'po_no' => '  PO/0926/00310  ',
+        ]))
+            ->assertSessionHasNoErrors()
+            ->assertRedirect();
+
+        $this->assertSame(1, PurchaseOrder::where('po_no', 'PO/0926/00310')->count());
+        $this->assertSame(2, PurchaseOrder::withTrashed()->where('po_no', 'PO/0926/00310')->count());
     }
 }

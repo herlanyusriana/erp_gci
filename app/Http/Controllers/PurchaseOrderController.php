@@ -33,9 +33,9 @@ class PurchaseOrderController extends Controller
         $purchaseOrders = PurchaseOrder::query()
             ->with(['supplier:id,supplier_code,supplier_name'])
             ->withCount('items')
-            ->when($request->input('search'), fn ($q, $s) => $q
+            ->when($request->input('search'), fn ($q, $s) => $q->where(fn ($w) => $w
                 ->where('po_no', 'ilike', "%{$s}%")
-                ->orWhereHas('supplier', fn ($w) => $w->where('supplier_name', 'ilike', "%{$s}%")))
+                ->orWhereHas('supplier', fn ($sq) => $sq->where('supplier_name', 'ilike', "%{$s}%"))))
             ->orderByDesc('created_at')
             ->paginate(10)
             ->withQueryString();
@@ -272,8 +272,8 @@ class PurchaseOrderController extends Controller
     private function rules(Request $request, ?PurchaseOrder $purchaseOrder = null): array
     {
         $unique = $purchaseOrder
-            ? Rule::unique('purchase_orders', 'po_no')->ignore($purchaseOrder->id)
-            : Rule::unique('purchase_orders', 'po_no');
+            ? Rule::unique('purchase_orders', 'po_no')->withoutTrashed()->ignore($purchaseOrder->id)
+            : Rule::unique('purchase_orders', 'po_no')->withoutTrashed();
 
         $supplierId = (int) $request->input('supplier_id');
 
@@ -303,6 +303,10 @@ class PurchaseOrderController extends Controller
      */
     private function validateOrRemap(Request $request, ?PurchaseOrder $purchaseOrder = null): array
     {
+        if ($request->has('po_no')) {
+            $request->merge(['po_no' => trim((string) $request->input('po_no', ''))]);
+        }
+
         try {
             return $request->validate($this->rules($request, $purchaseOrder));
         } catch (ValidationException $exception) {

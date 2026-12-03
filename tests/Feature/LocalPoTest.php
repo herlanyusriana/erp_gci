@@ -476,4 +476,25 @@ class LocalPoTest extends TestCase
         $this->assertNotSoftDeleted('incoming_arrivals', ['id' => $receivedLpo->id]);
         $this->assertFalse(DB::table('purchase_orders')->where('po_no', 'PO/MIG/RECEIVED')->exists());
     }
+
+    public function test_soft_deleted_local_po_number_can_be_reused(): void
+    {
+        $this->post(route('local-pos.store'), $this->payload(['po_no' => 'PO/0926/00310']))
+            ->assertSessionHasNoErrors()
+            ->assertRedirect();
+
+        $po = PurchaseOrder::where('po_no', 'PO/0926/00310')->firstOrFail();
+
+        $this->delete(route('local-pos.destroy', $po))
+            ->assertRedirect(route('local-pos.index'));
+
+        $this->assertSoftDeleted('purchase_orders', ['id' => $po->id]);
+
+        $this->post(route('local-pos.store'), $this->payload(['po_no' => 'PO/0926/00310']))
+            ->assertSessionHasNoErrors()
+            ->assertRedirect();
+
+        $this->assertSame(1, PurchaseOrder::where('po_no', 'PO/0926/00310')->count());
+        $this->assertSame(2, PurchaseOrder::withTrashed()->where('po_no', 'PO/0926/00310')->count());
+    }
 }

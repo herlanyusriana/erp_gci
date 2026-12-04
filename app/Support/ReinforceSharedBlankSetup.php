@@ -27,6 +27,108 @@ class ReinforceSharedBlankSetup
         ['model' => 'VT 8,9', 'blank_no' => 'AHF73710107A', 'left_no' => 'AHF73710107', 'right_no' => 'AHF73710108'],
     ];
 
+    /**
+     * @return list<string>
+     */
+    public static function allPartNumbers(): array
+    {
+        $numbers = [];
+        foreach (self::PAIRS as $pair) {
+            $numbers[] = $pair['blank_no'];
+            $numbers[] = $pair['left_no'];
+            $numbers[] = $pair['right_no'];
+        }
+
+        return array_values(array_unique($numbers));
+    }
+
+    /**
+     * @return array{model: string, blank_no: string, left_no: string, right_no: string, role: 'blank'|'left'|'right'}|null
+     */
+    public static function findPairByPartNumber(?string $partNumber): ?array
+    {
+        $key = strtoupper(trim((string) $partNumber));
+        if ($key === '') {
+            return null;
+        }
+
+        foreach (self::PAIRS as $pair) {
+            if (strtoupper($pair['blank_no']) === $key) {
+                return $pair + ['role' => 'blank'];
+            }
+            if (strtoupper($pair['left_no']) === $key) {
+                return $pair + ['role' => 'left'];
+            }
+            if (strtoupper($pair['right_no']) === $key) {
+                return $pair + ['role' => 'right'];
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Peta metadata pasangan Reinforce keyed by `part_id` (untuk picker & form WO).
+     *
+     * @return array<int, array{
+     *   model: string,
+     *   role: 'blank'|'left'|'right',
+     *   blank_part_id: int,
+     *   blank_part_number: string,
+     *   blank_part_name: string,
+     *   blank_model: string|null,
+     *   left_part_id: int,
+     *   left_part_number: string,
+     *   left_part_name: string,
+     *   left_model: string|null,
+     *   right_part_id: int,
+     *   right_part_number: string,
+     *   right_part_name: string,
+     *   right_model: string|null
+     * }>
+     */
+    public static function activePairMetadataByPartId(): array
+    {
+        $partsByNo = Part::query()
+            ->where('is_active', true)
+            ->whereIn('part_number', self::allPartNumbers())
+            ->whereHas('bom', fn ($b) => $b->where('is_active', true))
+            ->get(['id', 'part_number', 'part_name', 'model'])
+            ->keyBy(fn (Part $p): string => strtoupper(trim((string) $p->part_number)));
+
+        $result = [];
+        foreach (self::PAIRS as $pair) {
+            $blank = $partsByNo->get(strtoupper($pair['blank_no']));
+            $left = $partsByNo->get(strtoupper($pair['left_no']));
+            $right = $partsByNo->get(strtoupper($pair['right_no']));
+            if (! ($blank instanceof Part) || ! ($left instanceof Part) || ! ($right instanceof Part)) {
+                continue;
+            }
+
+            $base = [
+                'model' => $pair['model'],
+                'blank_part_id' => (int) $blank->id,
+                'blank_part_number' => (string) $blank->part_number,
+                'blank_part_name' => (string) $blank->part_name,
+                'blank_model' => $blank->model,
+                'left_part_id' => (int) $left->id,
+                'left_part_number' => (string) $left->part_number,
+                'left_part_name' => (string) $left->part_name,
+                'left_model' => $left->model,
+                'right_part_id' => (int) $right->id,
+                'right_part_number' => (string) $right->part_number,
+                'right_part_name' => (string) $right->part_name,
+                'right_model' => $right->model,
+            ];
+
+            $result[(int) $blank->id] = $base + ['role' => 'blank'];
+            $result[(int) $left->id] = $base + ['role' => 'left'];
+            $result[(int) $right->id] = $base + ['role' => 'right'];
+        }
+
+        return $result;
+    }
+
     public static function apply(): void
     {
         $wipTypeId = PartType::query()->whereRaw("LOWER(code) = 'wip'")->value('id');

@@ -5,15 +5,19 @@ import { Head, Link, useForm } from '@inertiajs/vue3';
 import { computed } from 'vue';
 import AppLayout from '@/Layouts/AppLayout.vue';
 import BackButton from '@/Components/BackButton.vue';
-import type { WorkOrder, WorkOrderItem } from '@/types';
+import type { ReinforceFamilyMember, WorkOrder, WorkOrderItem } from '@/types';
 
 const { t, locale, te } = useI18n();
 
 const props = defineProps<{
     workOrder: WorkOrder;
-    activePlans?: Array<{ date: string; machine_name: string | null; qty: number }>;
+    activePlans?: Array<{ work_order_id?: number; date: string; machine_name: string | null; qty: number }>;
+    reinforceFamily?: ReinforceFamilyMember[];
     can: { release: boolean; complete: boolean; cancel: boolean; delete: boolean };
 }>();
+
+const familyMembers = computed(() => props.reinforceFamily ?? []);
+const familyNos = computed(() => familyMembers.value.map((m) => m.wo_no).join(', '));
 
 const hasActivePlan = computed(() => (props.activePlans?.length ?? 0) > 0);
 const activePlanSummary = computed(() => {
@@ -153,12 +157,20 @@ function doComplete() {
     }
 }
 function doCancel() {
-    if (confirm(t('production.cancelConfirm'))) {
+    const message =
+        familyMembers.value.length > 1
+            ? t('production.reinforceCancelPackageConfirm', { nos: familyNos.value })
+            : t('production.cancelConfirm');
+    if (confirm(message)) {
         cancelForm.post(route('work-orders.cancel', props.workOrder.id));
     }
 }
 function doDestroy() {
-    if (confirm(t('production.deleteConfirm'))) {
+    const message =
+        familyMembers.value.length > 1
+            ? t('production.reinforceDeletePackageConfirm', { nos: familyNos.value })
+            : t('production.deleteConfirm');
+    if (confirm(message)) {
         deleteForm.delete(route('work-orders.destroy', props.workOrder.id));
     }
 }
@@ -249,6 +261,59 @@ function doDestroy() {
             <div class="rounded-xl border border-borderline bg-surface p-4">
                 <div class="text-xs font-medium uppercase text-ink-secondary">{{ t('production.releasedAt') }}</div>
                 <div class="mt-1 text-lg font-semibold text-ink-primary">{{ workOrder.released_at ?? '—' }}</div>
+            </div>
+        </div>
+
+        <!-- Reinforce 3-WO Linked Family -->
+        <div
+            v-if="familyMembers.length > 1"
+            class="mb-4 rounded-xl border border-primary/30 bg-primary-light/30 p-4"
+        >
+            <div class="mb-3">
+                <h2 class="text-sm font-semibold text-ink-primary">{{ t('production.reinforceFamilyTitle') }}</h2>
+                <p class="mt-0.5 text-xs text-ink-secondary">{{ t('production.reinforceFamilySubtitle') }}</p>
+            </div>
+            <div class="grid grid-cols-1 gap-3 md:grid-cols-3">
+                <div
+                    v-for="m in familyMembers"
+                    :key="m.id"
+                    class="rounded-lg border p-3 transition"
+                    :class="m.is_current ? 'border-primary bg-surface shadow-sm' : 'border-borderline bg-surface/80 hover:border-primary/50'"
+                >
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <span class="rounded bg-primary-light px-1.5 py-0.5 text-[11px] font-semibold text-primary">
+                            {{ m.role === 'blank' ? t('production.reinforceParentLabel') : m.role === 'left' ? t('production.reinforceLeftLabel') : m.role === 'right' ? t('production.reinforceRightLabel') : m.role.toUpperCase() }}
+                        </span>
+                        <div class="flex items-center gap-1.5">
+                            <span
+                                v-if="m.is_current"
+                                class="rounded bg-info/15 px-1.5 py-0.5 text-[10px] font-semibold text-info"
+                            >
+                                {{ t('production.reinforceCurrentTag') }}
+                            </span>
+                            <StatusBadge uppercase :status="m.status">{{ statusLabel(m.status) }}</StatusBadge>
+                        </div>
+                    </div>
+                    <div class="mt-2">
+                        <Link
+                            v-if="!m.is_current"
+                            :href="route('work-orders.show', m.id)"
+                            class="text-sm font-semibold text-primary hover:underline"
+                        >
+                            {{ m.wo_no }}
+                        </Link>
+                        <div v-else class="text-sm font-semibold text-ink-primary">{{ m.wo_no }}</div>
+                    </div>
+                    <div v-if="m.part" class="mt-1 space-y-0.5 text-xs text-ink-secondary">
+                        <div class="font-medium text-ink-primary">{{ m.part.part_number }}</div>
+                        <div class="truncate" :title="m.part.part_name">{{ m.part.part_name }}</div>
+                        <div>{{ t('master.model') }}: {{ m.part.model || '—' }}</div>
+                    </div>
+                    <div class="mt-2 flex items-center justify-between border-t border-borderline/60 pt-2 text-xs tabular-nums">
+                        <span class="text-ink-secondary">{{ t('production.produced') }} / {{ t('production.qty') }}</span>
+                        <span class="font-semibold text-ink-primary">{{ fmt(m.produced_qty) }} / {{ fmt(m.qty) }}</span>
+                    </div>
+                </div>
             </div>
         </div>
 

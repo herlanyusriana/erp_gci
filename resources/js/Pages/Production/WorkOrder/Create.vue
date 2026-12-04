@@ -1,17 +1,18 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n';
 import { Head } from '@inertiajs/vue3';
-import { ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useForm } from '@inertiajs/vue3';
 import AppLayout from '@/Layouts/AppLayout.vue';
 import BackButton from '@/Components/BackButton.vue';
 import FinishedGoodPicker from '@/Components/FinishedGoodPicker.vue';
-import type { Part } from '@/types';
+import type { Part, ReinforcePairMeta } from '@/types';
 
 const { t } = useI18n();
 
 const props = defineProps<{
     fgParts: Array<Pick<Part, 'id' | 'part_number' | 'part_name' | 'model'>>;
+    reinforceMetadata?: Record<number, ReinforcePairMeta>;
 }>();
 
 const form = useForm({
@@ -19,7 +20,21 @@ const form = useForm({
     qty: '',
     planned_date: '',
     remarks: '',
+    single_side: false,
 });
+
+const selectedReinforce = computed<ReinforcePairMeta | null>(() => {
+    const id = Number(form.part_id);
+    if (!Number.isFinite(id) || id <= 0) return null;
+    return props.reinforceMetadata?.[id] ?? null;
+});
+
+watch(
+    () => form.part_id,
+    () => {
+        form.single_side = false;
+    },
+);
 
 const picker = ref<InstanceType<typeof FinishedGoodPicker> | null>(null);
 
@@ -51,6 +66,44 @@ function submit() {
                     <label class="mb-1 block text-sm font-medium text-ink-primary">{{ t('production.finishedGood') }}</label>
                     <FinishedGoodPicker ref="picker" v-model="form.part_id" :options="fgParts" />
                     <div v-if="form.errors.part_id" class="mt-1 text-xs text-danger">{{ form.errors.part_id }}</div>
+                </div>
+
+                <div
+                    v-if="selectedReinforce"
+                    class="space-y-2.5 rounded-lg border border-primary/30 bg-primary-light/40 p-3.5 text-xs"
+                >
+                    <p class="font-semibold text-primary">
+                        {{ t('production.reinforcePackageTitle', { model: selectedReinforce.model }) }}
+                    </p>
+                    <p class="text-ink-secondary">{{ t('production.reinforcePackageBody') }}</p>
+                    <div class="grid gap-1.5 rounded-md border border-borderline bg-surface p-2.5 text-ink-primary">
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <span class="font-medium text-ink-secondary">{{ t('production.reinforceParentLabel') }}</span>
+                            <span>{{ selectedReinforce.blank_part_number }} · {{ selectedReinforce.blank_part_name }} · {{ selectedReinforce.blank_model || '—' }}</span>
+                        </div>
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <span class="font-medium text-ink-secondary">{{ t('production.reinforceLeftLabel') }}</span>
+                            <span>{{ selectedReinforce.left_part_number }} · {{ selectedReinforce.left_part_name }} · {{ selectedReinforce.left_model || '—' }}</span>
+                        </div>
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <span class="font-medium text-ink-secondary">{{ t('production.reinforceRightLabel') }}</span>
+                            <span>{{ selectedReinforce.right_part_number }} · {{ selectedReinforce.right_part_name }} · {{ selectedReinforce.right_model || '—' }}</span>
+                        </div>
+                    </div>
+                    <label
+                        v-if="selectedReinforce.role !== 'blank'"
+                        class="flex cursor-pointer items-start gap-2 pt-1 text-ink-primary"
+                    >
+                        <input
+                            v-model="form.single_side"
+                            type="checkbox"
+                            class="mt-0.5 rounded border-borderline text-primary focus:ring-primary"
+                        />
+                        <span>
+                            <span class="block font-medium">{{ t('production.reinforceSingleSideToggle') }}</span>
+                            <span class="block text-[11px] text-ink-secondary">{{ t('production.reinforceSingleSideHint') }}</span>
+                        </span>
+                    </label>
                 </div>
 
                 <div>

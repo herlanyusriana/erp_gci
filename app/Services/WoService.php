@@ -17,6 +17,7 @@ use App\Models\WorkOrder;
 use App\Models\WorkOrderItem;
 use App\Support\DocumentNumber;
 use App\Support\MachineRouting;
+use App\Support\ReinforceSharedBlankSetup;
 use App\Support\UomCatalog;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
@@ -232,9 +233,18 @@ class WoService
     /**
      * Create WO (draft) + snapshot items + hitung qty_required + warning stok.
      * Return [workOrderId, warnings].
+     *
+     * @param  list<int>  $suppressedWarningPartIds
      */
-    public function createWorkOrder(int $partId, float $qty, ?string $plannedDate, ?string $remarks, int $creatorId): array
-    {
+    public function createWorkOrder(
+        int $partId,
+        float $qty,
+        ?string $plannedDate,
+        ?string $remarks,
+        int $creatorId,
+        ?int $parentWorkOrderId = null,
+        array $suppressedWarningPartIds = [],
+    ): array {
         $bom = $this->activeBomFor($partId);
         if ($bom === null) {
             throw ValidationException::withMessages([
@@ -292,7 +302,7 @@ class WoService
             $leafNeeds[$key]['need'] += $qtyRequired;
         }
 
-        $createWorkOrder = function () use ($bom, $qty, $plannedDate, $remarks, $creatorId, $requirements, &$warnings, $leafNeeds) {
+        $createWorkOrder = function () use ($bom, $qty, $plannedDate, $remarks, $creatorId, $parentWorkOrderId, $suppressedWarningPartIds, $requirements, &$warnings, $leafNeeds) {
             // Percobaan ulang harus mulai dari daftar warning yang bersih.
             $warnings = [];
 
@@ -300,6 +310,7 @@ class WoService
             $workOrder = WorkOrder::create([
                 'wo_no' => WorkOrder::generateWoNo(),
                 'part_id' => $bom->part_id,
+                'parent_work_order_id' => $parentWorkOrderId,
                 'qty' => $qty,
                 'status' => 'planned',
                 'planned_date' => $plannedDate,
@@ -349,8 +360,11 @@ class WoService
                 ]);
             }
 
-            // Warning stok hanya untuk material leaf (tidak diproduksi internal).
+            // Warning stok hanya untuk material leaf (tidak diproduksi internal / induk Reinforce).
             foreach ($leafNeeds as $leaf) {
+                if (in_array((int) $leaf['id'], $suppressedWarningPartIds, true)) {
+                    continue;
+                }
                 $avail = $this->stockService->availableFifo($leaf['id'], $leaf['uom']);
                 if ($avail + 1e-9 < $leaf['need']) {
                     $short = $leaf['need'] - $avail;
@@ -376,6 +390,92 @@ class WoService
         $warnings = array_values(array_unique($warnings));
 
         return [$workOrder->id, $warnings];
+    }
+
+    /**
+     * Buat paket 3 WO Reinforce terhubung (1 Induk TPL Blank + Anak Left + Anak Right)
+     * atau WO tunggal biasa bila bukan part Reinforce atau `$singleSide = true`.
+     *
+     * @return array{primary_id: int, warnings: list<string>, work_orders: list<WorkOrder>, is_package: bool}
+     */
+    public function createReinforcePackageOrSingle(
+        int $partId,
+        float $qty,
+        ?string $plannedDate,
+        ?string $remarks,
+        int $creatorId,
+        bool $singleSide = false,
+    ): array {
+        $pairMeta = ReinforceSharedBlankSetup::activePairMetadataByPartId()[$partId] ?? null;
+
+        if ($pairMeta === null || ($singleSide && ($pairMeta['role'] ?? null) !== 'blank')) {
+            [$woId, $warnings] = $this->createWorkOrder($partId, $qty, $plannedDate, $remarks, $creatorId);
+            $wo = WorkOrder::query()->with('part:id,part_number,part_name,model')->findOrFail($woId);
+
+            return [
+                'primary_id' => $woId,
+                'warnings' => $warnings,
+                'work_orders' => [$wo],
+                'is_package' => false,
+            ];
+        }
+
+        return DB::transaction(function () use ($partId, $qty, $plannedDate, $remarks, $creatorId, $pairMeta): array {
+            $blankBom = $this->activeBomFor($pairMeta['blank_part_id']);
+            $blankOutputIds = $blankBom?->items
+                ->pluck('parent_part_id')
+                ->filter()
+                ->map(fn ($id): int => (int) $id)
+                ->unique()
+                ->values()
+                ->all() ?? [];
+
+            [$blankId, $blankWarnings] = $this->createWorkOrder(
+                $pairMeta['blank_part_id'],
+                $qty,
+                $plannedDate,
+                $remarks,
+                $creatorId,
+            );
+            [$leftId, $leftWarnings] = $this->createWorkOrder(
+                $pairMeta['left_part_id'],
+                $qty,
+                $plannedDate,
+                $remarks,
+                $creatorId,
+                $blankId,
+                $blankOutputIds,
+            );
+            [$rightId, $rightWarnings] = $this->createWorkOrder(
+                $pairMeta['right_part_id'],
+                $qty,
+                $plannedDate,
+                $remarks,
+                $creatorId,
+                $blankId,
+                $blankOutputIds,
+            );
+
+            $primaryId = match ($partId) {
+                $pairMeta['left_part_id'] => $leftId,
+                $pairMeta['right_part_id'] => $rightId,
+                default => $blankId,
+            };
+
+            $workOrders = WorkOrder::query()
+                ->with('part:id,part_number,part_name,model')
+                ->whereIn('id', [$blankId, $leftId, $rightId])
+                ->orderBy('id')
+                ->get()
+                ->all();
+
+            return [
+                'primary_id' => $primaryId,
+                'warnings' => array_values(array_unique([...$blankWarnings, ...$leftWarnings, ...$rightWarnings])),
+                'work_orders' => $workOrders,
+                'is_package' => true,
+            ];
+        });
     }
 
     /**
@@ -992,15 +1092,31 @@ class WoService
     public function cancel(WorkOrder $workOrder, ?int $actorId = null): WorkOrder
     {
         return DB::transaction(function () use ($workOrder, $actorId) {
-            $workOrder = WorkOrder::query()->lockForUpdate()->findOrFail($workOrder->id);
-            abort_if($workOrder->status === 'completed', 422, __('WO completed tidak bisa dibatalkan.'));
+            $target = WorkOrder::query()->lockForUpdate()->findOrFail($workOrder->id);
+            $familyIds = $target->familyWorkOrders()->pluck('id')->all();
+            $members = WorkOrder::query()
+                ->whereIn('id', $familyIds)
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get();
 
-            // Lepas booking material supaya stok bisa dipakai WO lain lagi.
-            $this->stockService->releaseBookings($workOrder->id, null, $actorId);
+            foreach ($members as $member) {
+                if ($member->status === 'completed') {
+                    abort(422, count($familyIds) > 1
+                        ? __('Paket WO Reinforce tidak dapat dibatalkan karena :wo sudah completed.', ['wo' => $member->wo_no])
+                        : __('WO completed tidak bisa dibatalkan.'));
+                }
+            }
 
-            $workOrder->update(['status' => 'cancelled', 'updated_by' => $actorId]);
+            foreach ($members as $member) {
+                // Lepas booking material supaya stok bisa dipakai WO lain lagi.
+                $this->stockService->releaseBookings($member->id, null, $actorId);
+                if ($member->status !== 'cancelled') {
+                    $member->update(['status' => 'cancelled', 'updated_by' => $actorId]);
+                }
+            }
 
-            return $workOrder->fresh();
+            return $target->fresh();
         });
     }
 

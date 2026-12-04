@@ -86,6 +86,19 @@ const fmtDate = (value: string | null | undefined) => {
                         <td class="px-4 py-3">
                             <div class="font-semibold text-ink-primary">{{ wo.wo_no }}</div>
                             <div class="mt-0.5 text-xs text-ink-secondary">{{ fmtDate(wo.planned_date) }}</div>
+                            <div v-if="wo.parent_work_order" class="mt-1">
+                                <Link
+                                    :href="route('work-orders.show', wo.parent_work_order.id)"
+                                    class="inline-flex rounded bg-primary-light px-1.5 py-0.5 text-[11px] font-medium text-primary hover:underline"
+                                >
+                                    {{ t('production.reinforceParentBadge', { wo: wo.parent_work_order.wo_no }) }}
+                                </Link>
+                            </div>
+                            <div v-else-if="wo.child_work_orders && wo.child_work_orders.length > 0" class="mt-1">
+                                <span class="inline-flex rounded bg-primary-light px-1.5 py-0.5 text-[11px] font-medium text-primary">
+                                    {{ t('production.reinforceChildrenBadge', { count: wo.child_work_orders.length }) }}
+                                </span>
+                            </div>
                         </td>
                         <td class="px-4 py-3">
                             <div class="flex flex-wrap items-center gap-2">

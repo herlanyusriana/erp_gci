@@ -12,6 +12,7 @@ use App\Models\ProductionPlanMachineDay;
 use App\Models\WorkOrder;
 use App\Services\ProductionPlanScheduleService;
 use App\Services\WoService;
+use App\Support\ReinforceSharedBlankSetup;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -108,6 +109,29 @@ class ProductionPlanController extends Controller
             ->orderByDesc('id')
             ->get();
 
+        $existingWoIds = $activeWorkOrders->pluck('id')->map(fn ($id): int => (int) $id)->all();
+        $missingParentIds = $activeWorkOrders->pluck('parent_work_order_id')
+            ->filter()
+            ->map(fn ($id): int => (int) $id)
+            ->reject(fn (int $id): bool => in_array($id, $existingWoIds, true))
+            ->unique()
+            ->values()
+            ->all();
+
+        if ($missingParentIds !== []) {
+            $parentWos = WorkOrder::query()
+                ->whereIn('id', $missingParentIds)
+                ->with([
+                    'part:id,part_number,part_name,model',
+                    'items.machine:id,machine_code,machine_name',
+                    'items.process:id,process_name',
+                    'items.parentPart:id,part_number,part_name,model',
+                    'items.childPart:id,part_number,part_name,model',
+                ])
+                ->get();
+            $activeWorkOrders = $activeWorkOrders->concat($parentWos);
+        }
+
         $allSlots = $this->scheduleService->workOrderMachineSlots($activeWorkOrders, $dayDates['d'], $subconMachineIds);
 
         $planKeyByDate = array_flip($dayDates);
@@ -162,7 +186,7 @@ class ProductionPlanController extends Controller
         foreach ($machines as $machine) {
             $mId = (int) $machine->id;
             $rolloverTarget = $this->scheduleService->rolloverTargetFor($machine, $machines);
-            $rolloverSource = $this->scheduleService->rolloverSourceFor($machine, $machines);
+            $rolloverSources = $this->scheduleService->rolloverSourcesFor($machine, $machines);
             $initialQdc = [];
             $shiftCounts = [];
             $syncDownstream = [];
@@ -243,23 +267,30 @@ class ProductionPlanController extends Controller
                     $originId,
                 );
 
-                if (($ct['qdc_minutes'] === null || $ct['qdc_minutes'] <= 0) && $rolloverSource !== null) {
-                    $sourceSlot = $slotsByWoOrigin->get($woId.'|'.((int) $rolloverSource->id));
-                    $sourceWipPartId = $sourceSlot['wip_part_id'] ?? null;
-                    if ($sourceWipPartId === null) {
-                        $sourceDayItems = $plannedByOriginWo[(int) $rolloverSource->id][$woId] ?? [];
-                        $sourceFirstPi = reset($sourceDayItems) ?: null;
-                        $sourceWipPartId = $sourceFirstPi?->wip_part_id !== null ? (int) $sourceFirstPi->wip_part_id : null;
-                    }
-                    if ($sourceWipPartId !== null) {
-                        $sourceCt = $this->scheduleService->resolveCycleTime(
-                            $rolloverSource,
-                            (int) $rolloverSource->id,
-                            (int) $sourceWipPartId,
-                            $cycleTimeMaps,
-                        );
-                        if ($sourceCt['qdc_minutes'] !== null && $sourceCt['qdc_minutes'] > 0) {
-                            $ct['qdc_minutes'] = $sourceCt['qdc_minutes'];
+                if (($ct['qdc_minutes'] === null || $ct['qdc_minutes'] <= 0) && $rolloverSources->isNotEmpty()) {
+                    foreach ($rolloverSources as $rolloverSource) {
+                        $sourceMachineId = (int) $rolloverSource->id;
+                        $sourceSlot = $slotsByWoOrigin->get($woId.'|'.$sourceMachineId);
+                        $sourceDayItems = $plannedByOriginWo[$sourceMachineId][$woId] ?? [];
+                        if ($sourceSlot === null && $sourceDayItems === []) {
+                            continue;
+                        }
+                        $sourceWipPartId = $sourceSlot['wip_part_id'] ?? null;
+                        if ($sourceWipPartId === null) {
+                            $sourceFirstPi = reset($sourceDayItems) ?: null;
+                            $sourceWipPartId = $sourceFirstPi?->wip_part_id !== null ? (int) $sourceFirstPi->wip_part_id : null;
+                        }
+                        if ($sourceWipPartId !== null) {
+                            $sourceCt = $this->scheduleService->resolveCycleTime(
+                                $rolloverSource,
+                                $sourceMachineId,
+                                (int) $sourceWipPartId,
+                                $cycleTimeMaps,
+                            );
+                            if ($sourceCt['qdc_minutes'] !== null && $sourceCt['qdc_minutes'] > 0) {
+                                $ct['qdc_minutes'] = $sourceCt['qdc_minutes'];
+                                break;
+                            }
                         }
                     }
                 }
@@ -575,6 +606,7 @@ class ProductionPlanController extends Controller
             'machines' => $boardMachines,
             'availWorkOrders' => $availWorkOrders,
             'fgParts' => $fgParts,
+            'reinforceMetadata' => ReinforceSharedBlankSetup::activePairMetadataByPartId(),
             'histories' => $histories,
             'canManage' => Gate::allows('manage', ProductionPlan::class),
             'canCreateWo' => Gate::allows('create', ProductionPlan::class),
@@ -594,6 +626,7 @@ class ProductionPlanController extends Controller
             'plan_date' => ['required', 'date'],
             'fg_part_id' => ['required', 'integer', 'exists:parts,id'],
             'qty' => ['required', 'numeric', 'min:0.0001'],
+            'single_side' => ['sometimes', 'boolean'],
         ]);
 
         $canProduce = Part::query()
@@ -614,28 +647,34 @@ class ProductionPlanController extends Controller
 
         $actorId = (int) auth()->id();
 
-        [$workOrder, $warnings] = DB::transaction(function () use ($data, $actorId): array {
-            [$workOrderId, $warnings] = $this->woService->createWorkOrder(
-                (int) $data['fg_part_id'],
-                (float) $data['qty'],
-                $data['plan_date'],
-                null,
-                $actorId,
-            );
+        $result = DB::transaction(fn (): array => $this->woService->createReinforcePackageOrSingle(
+            (int) $data['fg_part_id'],
+            (float) $data['qty'],
+            $data['plan_date'],
+            null,
+            $actorId,
+            (bool) ($data['single_side'] ?? false),
+        ));
 
-            return [WorkOrder::query()->findOrFail($workOrderId), $warnings];
-        });
+        $workOrder = WorkOrder::query()->findOrFail($result['primary_id']);
+        $warnings = $result['warnings'];
+        $packageNos = collect($result['work_orders'])->pluck('wo_no')->implode(', ');
 
         $redirect = redirect()->route('production-plans.index', ['date' => $data['plan_date']]);
 
         if (count($warnings) > 0) {
-            return $redirect->with('error', __('WO :number dibuat (tersedia di Avail WO), tapi ada kekurangan stok: :details', [
-                'number' => $workOrder->wo_no,
-                'details' => implode(' · ', array_slice($warnings, 0, 5)).(count($warnings) > 5 ? ' …' : ''),
-            ]));
+            return $redirect->with('error', __($result['is_package']
+                ? 'Paket WO Reinforce (:nos) dibuat, tapi ada kekurangan stok: :details'
+                : 'WO :number dibuat (tersedia di Avail WO), tapi ada kekurangan stok: :details', [
+                    'nos' => $packageNos,
+                    'number' => $workOrder->wo_no,
+                    'details' => implode(' · ', array_slice($warnings, 0, 5)).(count($warnings) > 5 ? ' …' : ''),
+                ]));
         }
 
-        return $redirect->with('success', __('WO :number dibuat dan tersedia di Avail WO.', ['number' => $workOrder->wo_no]));
+        return $redirect->with('success', $result['is_package']
+            ? __('Paket 3 WO Reinforce dibuat (:nos). Mulai jadwalkan dari TPL KUKIL lalu Spot Welding.', ['nos' => $packageNos])
+            : __('WO :number dibuat dan tersedia di Avail WO.', ['number' => $workOrder->wo_no]));
     }
 
     /**

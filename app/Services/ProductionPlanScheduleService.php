@@ -37,19 +37,30 @@ class ProductionPlanScheduleService
             ->all();
     }
 
+    private function normalizeMachineName(?string $name): string
+    {
+        return (string) preg_replace('/\s+/', ' ', strtoupper(trim((string) $name)));
+    }
+
     /**
      * @param  Collection<int, Machine>|null  $activeMachines
      */
     public function rolloverTargetFor(Machine $sourceMachine, ?Collection $activeMachines = null): ?Machine
     {
-        $sourceName = strtoupper(trim((string) $sourceMachine->machine_name));
-        $candidateNames = Machine::ROLLOVER_TARGET_NAMES[$sourceName] ?? null;
+        $sourceName = $this->normalizeMachineName($sourceMachine->machine_name);
+        $candidateNames = null;
+        foreach (Machine::ROLLOVER_TARGET_NAMES as $candidateSource => $targets) {
+            if ($this->normalizeMachineName($candidateSource) === $sourceName) {
+                $candidateNames = array_map(fn (string $n): string => $this->normalizeMachineName($n), $targets);
+                break;
+            }
+        }
         if ($candidateNames === null || $candidateNames === []) {
             return null;
         }
 
         if ($activeMachines !== null) {
-            $byName = $activeMachines->keyBy(fn (Machine $m): string => strtoupper(trim((string) $m->machine_name)));
+            $byName = $activeMachines->keyBy(fn (Machine $m): string => $this->normalizeMachineName($m->machine_name));
             foreach ($candidateNames as $candidateName) {
                 $match = $byName->get($candidateName);
                 if ($match instanceof Machine && (int) $match->id !== (int) $sourceMachine->id) {
@@ -60,14 +71,12 @@ class ProductionPlanScheduleService
             return null;
         }
 
-        $placeholders = implode(', ', array_fill(0, count($candidateNames), '?'));
         $candidates = Machine::query()
             ->where('is_active', true)
             ->where('id', '!=', $sourceMachine->id)
-            ->whereRaw("UPPER(TRIM(machine_name)) IN ({$placeholders})", $candidateNames)
             ->get(['id', 'machine_code', 'machine_name', 'sequence']);
 
-        $byName = $candidates->keyBy(fn (Machine $m): string => strtoupper(trim((string) $m->machine_name)));
+        $byName = $candidates->keyBy(fn (Machine $m): string => $this->normalizeMachineName($m->machine_name));
         foreach ($candidateNames as $candidateName) {
             $match = $byName->get($candidateName);
             if ($match instanceof Machine) {
@@ -79,38 +88,54 @@ class ProductionPlanScheduleService
     }
 
     /**
+     * Seluruh mesin sumber rollover yang mengarah ke `$targetMachine` (1-to-1 maupun many-to-1).
+     *
+     * @param  Collection<int, Machine>|null  $activeMachines
+     * @return Collection<int, Machine>
+     */
+    public function rolloverSourcesFor(Machine $targetMachine, ?Collection $activeMachines = null): Collection
+    {
+        $targetName = $this->normalizeMachineName($targetMachine->machine_name);
+        $sourceNames = [];
+
+        foreach (Machine::ROLLOVER_TARGET_NAMES as $candidateSource => $targetNames) {
+            $normalizedTargets = array_map(fn (string $n): string => $this->normalizeMachineName($n), $targetNames);
+            if (in_array($targetName, $normalizedTargets, true)) {
+                $sourceNames[] = $this->normalizeMachineName($candidateSource);
+            }
+        }
+
+        if ($sourceNames === []) {
+            return collect();
+        }
+
+        $pool = $activeMachines ?? Machine::query()
+            ->where('is_active', true)
+            ->get(['id', 'machine_code', 'machine_name', 'sequence']);
+
+        $byName = $pool
+            ->filter(fn (Machine $m): bool => (int) $m->id !== (int) $targetMachine->id)
+            ->keyBy(fn (Machine $m): string => $this->normalizeMachineName($m->machine_name));
+
+        $matches = collect();
+        foreach ($sourceNames as $sourceName) {
+            $match = $byName->get($sourceName);
+            if ($match instanceof Machine) {
+                $matches->push($match);
+            }
+        }
+
+        return $matches->unique('id')->values();
+    }
+
+    /**
      * @param  Collection<int, Machine>|null  $activeMachines
      */
     public function rolloverSourceFor(Machine $targetMachine, ?Collection $activeMachines = null): ?Machine
     {
-        $targetName = strtoupper(trim((string) $targetMachine->machine_name));
-        $sourceName = null;
+        $match = $this->rolloverSourcesFor($targetMachine, $activeMachines)->first();
 
-        foreach (Machine::ROLLOVER_TARGET_NAMES as $candidateSource => $targetNames) {
-            if (in_array($targetName, $targetNames, true)) {
-                $sourceName = $candidateSource;
-                break;
-            }
-        }
-
-        if ($sourceName === null) {
-            return null;
-        }
-
-        if ($activeMachines !== null) {
-            $match = $activeMachines->first(
-                fn (Machine $m): bool => strtoupper(trim((string) $m->machine_name)) === $sourceName
-                    && (int) $m->id !== (int) $targetMachine->id
-            );
-
-            return $match instanceof Machine ? $match : null;
-        }
-
-        return Machine::query()
-            ->where('is_active', true)
-            ->where('id', '!=', $targetMachine->id)
-            ->whereRaw('UPPER(TRIM(machine_name)) = ?', [$sourceName])
-            ->first(['id', 'machine_code', 'machine_name', 'sequence']);
+        return $match instanceof Machine ? $match : null;
     }
 
     /**
@@ -128,7 +153,8 @@ class ProductionPlanScheduleService
         }
 
         $subconLookup = array_flip($subconMachineIds);
-        $rawSlots = [];
+        $preparedWos = [];
+        $ownersByWoAndPart = [];
         $woIds = [];
         $wipIds = [];
 
@@ -176,15 +202,26 @@ class ProductionPlanScheduleService
                 $first = $group['steps'][0];
                 $last = $group['steps'][count($group['steps']) - 1];
                 $stepParentPartIds = [];
+                $machineName = (string) ($first->machine?->machine_name ?? '');
                 foreach ($group['steps'] as $stepItem) {
                     if ($stepItem->parent_part_id !== null) {
-                        $stepParentPartIds[(int) $stepItem->parent_part_id] = true;
+                        $pid = (int) $stepItem->parent_part_id;
+                        $stepParentPartIds[$pid] = true;
+                        $wipIds[$pid] = true;
+                        if (! isset($ownersByWoAndPart[(int) $wo->id][$pid])) {
+                            $ownersByWoAndPart[(int) $wo->id][$pid] = [
+                                'work_order_id' => (int) $wo->id,
+                                'machine_id' => $group['machine_id'],
+                                'machine_name' => $machineName,
+                                'wip_part_id' => $pid,
+                            ];
+                        }
                     }
                 }
 
                 $woBoardGroups[] = [
                     'machine_id' => $group['machine_id'],
-                    'machine_name' => (string) ($first->machine?->machine_name ?? ''),
+                    'machine_name' => $machineName,
                     'first' => $first,
                     'last' => $last,
                     'wip_part_id' => $last->parent_part_id !== null ? (int) $last->parent_part_id : null,
@@ -192,16 +229,35 @@ class ProductionPlanScheduleService
                 ];
             }
 
-            $wipOwnerByPartId = [];
-            foreach ($woBoardGroups as $bg) {
-                if ($bg['wip_part_id'] !== null && ! isset($wipOwnerByPartId[$bg['wip_part_id']])) {
-                    $wipOwnerByPartId[$bg['wip_part_id']] = [
-                        'machine_id' => $bg['machine_id'],
-                        'machine_name' => $bg['machine_name'],
-                        'wip_part_id' => $bg['wip_part_id'],
-                    ];
-                }
-            }
+            $woIds[(int) $wo->id] = true;
+            $preparedWos[] = [
+                'wo' => $wo,
+                'valid_items' => $validItems,
+                'board_groups' => $woBoardGroups,
+            ];
+        }
+
+        $producedByStep = ($woIds !== [] && $wipIds !== [])
+            ? ProductionResult::query()
+                ->whereDate('result_date', '<=', $asOfDate)
+                ->whereIn('work_order_id', array_keys($woIds))
+                ->whereIn('parent_part_id', array_keys($wipIds))
+                ->selectRaw('work_order_id, parent_part_id, SUM(qty_good) as qty_good')
+                ->groupBy('work_order_id', 'parent_part_id')
+                ->get()
+                ->keyBy(fn (ProductionResult $r): string => $r->work_order_id.'|'.$r->parent_part_id)
+            : collect();
+
+        $rawSlots = [];
+        foreach ($preparedWos as $entry) {
+            /** @var WorkOrder $wo */
+            $wo = $entry['wo'];
+            $validItems = $entry['valid_items'];
+            $woBoardGroups = $entry['board_groups'];
+            $ownOwners = $ownersByWoAndPart[(int) $wo->id] ?? [];
+            $parentOwners = $wo->parent_work_order_id !== null
+                ? ($ownersByWoAndPart[(int) $wo->parent_work_order_id] ?? [])
+                : [];
 
             foreach ($woBoardGroups as $bg) {
                 $first = $bg['first'];
@@ -217,11 +273,12 @@ class ProductionPlanScheduleService
                         continue;
                     }
                     $childPartId = (int) $item->child_part_id;
-                    $owner = $wipOwnerByPartId[$childPartId] ?? null;
-                    if ($owner === null || $owner['machine_id'] === $bg['machine_id']) {
+                    $owner = $ownOwners[$childPartId] ?? $parentOwners[$childPartId] ?? null;
+                    if ($owner === null || ((int) $owner['work_order_id'] === (int) $wo->id && (int) $owner['machine_id'] === (int) $bg['machine_id'])) {
                         continue;
                     }
-                    $depKey = $owner['machine_id'].'|'.$owner['wip_part_id'];
+                    $depWoId = (int) $owner['work_order_id'];
+                    $depKey = $depWoId.'|'.$owner['machine_id'].'|'.$owner['wip_part_id'];
                     if (isset($seenDep[$depKey])) {
                         continue;
                     }
@@ -229,17 +286,15 @@ class ProductionPlanScheduleService
                     $rawChildQty = $item->child_qty !== null ? (float) $item->child_qty : 1.0;
                     $rawParentQty = $item->parent_qty !== null && (float) $item->parent_qty > 0 ? (float) $item->parent_qty : 1.0;
                     $effectiveChildQty = $rawChildQty > 0 ? ($rawChildQty / $rawParentQty) : 1.0;
+                    $upProduced = (float) ($producedByStep->get($depWoId.'|'.$owner['wip_part_id'])?->qty_good ?? 0.0);
                     $upstreamDeps[] = [
+                        'work_order_id' => $depWoId,
                         'machine_id' => $owner['machine_id'],
                         'machine_name' => $owner['machine_name'],
                         'wip_part_id' => $owner['wip_part_id'],
                         'child_qty' => $effectiveChildQty,
+                        'produced_qty' => $upProduced,
                     ];
-                }
-
-                $woIds[$wo->id] = true;
-                if ($bg['wip_part_id'] !== null) {
-                    $wipIds[$bg['wip_part_id']] = true;
                 }
 
                 $rawSlots[] = [
@@ -283,17 +338,6 @@ class ProductionPlanScheduleService
                 ];
             }
         }
-
-        $producedByStep = ($woIds !== [] && $wipIds !== [])
-            ? ProductionResult::query()
-                ->whereDate('result_date', '<=', $asOfDate)
-                ->whereIn('work_order_id', array_keys($woIds))
-                ->whereIn('parent_part_id', array_keys($wipIds))
-                ->selectRaw('work_order_id, parent_part_id, SUM(qty_good) as qty_good')
-                ->groupBy('work_order_id', 'parent_part_id')
-                ->get()
-                ->keyBy(fn (ProductionResult $r): string => $r->work_order_id.'|'.$r->parent_part_id)
-            : collect();
 
         return collect($rawSlots)->map(function (array $slot) use ($producedByStep): array {
             $produced = (float) ($producedByStep->get($slot['work_order_id'].'|'.($slot['wip_part_id'] ?? 0))?->qty_good ?? 0);
@@ -373,21 +417,24 @@ class ProductionPlanScheduleService
             $capD2 = $remaining;
 
             foreach ($upstreamDeps as $dep) {
+                $depWoId = (int) ($dep['work_order_id'] ?? $woId);
                 $upMachineId = (int) $dep['machine_id'];
                 $wipPartId = (int) $dep['wip_part_id'];
                 $childQty = (float) ($dep['child_qty'] ?? 1.0);
                 $ratio = $childQty > 0 ? $childQty : 1.0;
 
-                $upSlot = $slotsByKey[$woId.'|'.$upMachineId] ?? null;
-                $upProduced = max(0.0, (float) ($upSlot['produced_qty'] ?? 0.0));
+                $upSlot = $slotsByKey[$depWoId.'|'.$upMachineId] ?? null;
+                $upProduced = array_key_exists('produced_qty', $dep)
+                    ? max(0.0, (float) $dep['produced_qty'])
+                    : max(0.0, (float) ($upSlot['produced_qty'] ?? 0.0));
 
                 $unconsumedFromWo = max(0.0, ($upProduced / $ratio) - $produced);
                 $stockUnits = max(0.0, (float) ($wipStockByPartId[$wipPartId] ?? 0.0)) / $ratio;
                 $physicalWipReady = max($unconsumedFromWo, $stockUnits);
 
-                $upD = $this->plannedDayQty($plannedByMachineWo, $upMachineId, $woId, 'd') / $ratio;
-                $upD1 = $this->plannedDayQty($plannedByMachineWo, $upMachineId, $woId, 'd1') / $ratio;
-                $upD2 = $this->plannedDayQty($plannedByMachineWo, $upMachineId, $woId, 'd2') / $ratio;
+                $upD = $this->plannedDayQty($plannedByMachineWo, $upMachineId, $depWoId, 'd') / $ratio;
+                $upD1 = $this->plannedDayQty($plannedByMachineWo, $upMachineId, $depWoId, 'd1') / $ratio;
+                $upD2 = $this->plannedDayQty($plannedByMachineWo, $upMachineId, $depWoId, 'd2') / $ratio;
 
                 $depD = min($remaining, round(max(0.0, $physicalWipReady + $upD), 4));
                 $depD1 = min($remaining, round(max(0.0, $physicalWipReady + $upD + $upD1), 4));
@@ -726,10 +773,26 @@ class ProductionPlanScheduleService
         $hasAnySyncDay = $shouldSyncDay['d'] || $shouldSyncDay['d1'] || $shouldSyncDay['d2'];
 
         $submittedWoIds = collect($rows)->pluck('work_order_id')->map(fn ($id): int => (int) $id)->unique()->values()->all();
-
-        $workOrders = $submittedWoIds !== []
-            ? WorkOrder::query()
+        $scopeWoIds = $submittedWoIds;
+        if ($submittedWoIds !== []) {
+            $parentIds = WorkOrder::query()
                 ->whereIn('id', $submittedWoIds)
+                ->whereNotNull('parent_work_order_id')
+                ->pluck('parent_work_order_id')
+                ->map(fn ($id): int => (int) $id)
+                ->all();
+            $familyRootIds = array_values(array_unique([...$submittedWoIds, ...$parentIds]));
+            $childIds = WorkOrder::query()
+                ->whereIn('parent_work_order_id', $familyRootIds)
+                ->pluck('id')
+                ->map(fn ($id): int => (int) $id)
+                ->all();
+            $scopeWoIds = array_values(array_unique([...$familyRootIds, ...$childIds]));
+        }
+
+        $workOrders = $scopeWoIds !== []
+            ? WorkOrder::query()
+                ->whereIn('id', $scopeWoIds)
                 ->whereIn('status', ['planned', 'in_progress', 'completed'])
                 ->with([
                     'part:id,part_number,part_name,model',
@@ -745,7 +808,7 @@ class ProductionPlanScheduleService
         $slotsByWoOrigin = $allSlots->keyBy(fn (array $slot): string => ((int) $slot['work_order_id']).'|'.((int) $slot['machine_id']));
         $wipStockByPartId = $this->availableWipStockMap($allSlots);
 
-        $existingPlans = $submittedWoIds !== []
+        $existingPlans = $scopeWoIds !== []
             ? ProductionPlan::query()
                 ->whereIn(DB::raw('CAST(plan_date AS DATE)'), array_values($dayDates))
                 ->get(['id', 'plan_date'])
@@ -761,10 +824,10 @@ class ProductionPlanScheduleService
         }
 
         $existingPlannedQty = [];
-        if ($submittedWoIds !== [] && $dayKeyByPlanId !== []) {
+        if ($scopeWoIds !== [] && $dayKeyByPlanId !== []) {
             $existingItems = ProductionPlanItem::query()
                 ->whereIn('production_plan_id', array_keys($dayKeyByPlanId))
-                ->whereIn('work_order_id', $submittedWoIds)
+                ->whereIn('work_order_id', $scopeWoIds)
                 ->whereNotNull('machine_id')
                 ->where('target_d', '>', 0)
                 ->get(['production_plan_id', 'machine_id', 'origin_machine_id', 'work_order_id', 'target_d']);
@@ -868,7 +931,13 @@ class ProductionPlanScheduleService
             $simulatedPlannedQty[$targetMachineId][$woId] = $simulatedTargetDays;
         }
         $nextSupplyCaps = $this->computeSlotSupplyCaps($allSlots, $simulatedPlannedQty, $wipStockByPartId);
-        $allSlotsByWo = $allSlots->groupBy('work_order_id');
+        $downSlotsByDepWo = [];
+        foreach ($allSlots as $candidateSlot) {
+            foreach ($candidateSlot['upstream_deps'] ?? [] as $dep) {
+                $depWoId = (int) ($dep['work_order_id'] ?? $candidateSlot['work_order_id']);
+                $downSlotsByDepWo[$depWoId][] = $candidateSlot;
+            }
+        }
 
         $errors = [];
         foreach ($rows as $idx => $row) {
@@ -957,10 +1026,12 @@ class ProductionPlanScheduleService
                 $changedMachineIds[] = (int) $rolloverTarget->id;
             }
 
-            foreach ($allSlotsByWo->get($woId, collect()) as $downSlot) {
+            foreach ($downSlotsByDepWo[$woId] ?? [] as $downSlot) {
+                $downSlotWoId = (int) $downSlot['work_order_id'];
                 $dependsOnChanged = false;
                 foreach ($downSlot['upstream_deps'] ?? [] as $dep) {
-                    if (in_array((int) $dep['machine_id'], $changedMachineIds, true)) {
+                    $depWoId = (int) ($dep['work_order_id'] ?? $downSlotWoId);
+                    if ($depWoId === $woId && in_array((int) $dep['machine_id'], $changedMachineIds, true)) {
                         $dependsOnChanged = true;
                         break;
                     }
@@ -970,20 +1041,23 @@ class ProductionPlanScheduleService
                 }
 
                 $downMachineId = (int) $downSlot['machine_id'];
-                $downD = $this->plannedDayQty($simulatedPlannedQty, $downMachineId, $woId, 'd');
-                $downD1 = $this->plannedDayQty($simulatedPlannedQty, $downMachineId, $woId, 'd1');
-                $downD2 = $this->plannedDayQty($simulatedPlannedQty, $downMachineId, $woId, 'd2');
+                $downD = $this->plannedDayQty($simulatedPlannedQty, $downMachineId, $downSlotWoId, 'd');
+                $downD1 = $this->plannedDayQty($simulatedPlannedQty, $downMachineId, $downSlotWoId, 'd1');
+                $downD2 = $this->plannedDayQty($simulatedPlannedQty, $downMachineId, $downSlotWoId, 'd2');
 
                 if ($downD + $downD1 + $downD2 <= 0.0) {
                     continue;
                 }
 
-                $newDownCaps = $nextSupplyCaps[$woId.'|'.$downMachineId]['day_caps'] ?? null;
+                $newDownCaps = $nextSupplyCaps[$downSlotWoId.'|'.$downMachineId]['day_caps'] ?? null;
                 if ($newDownCaps === null) {
                     continue;
                 }
 
                 $downMachineName = (string) ($downSlot['machine']['machine_name'] ?? ('#'.$downMachineId));
+                if ($downSlotWoId !== $woId && ! empty($downSlot['wo_no'])) {
+                    $downMachineName .= ' ('.$downSlot['wo_no'].')';
+                }
                 $violatedDate = null;
                 $violatedPlanned = 0.0;
                 $violatedMax = 0.0;
@@ -1067,13 +1141,39 @@ class ProductionPlanScheduleService
                     );
 
                     if ($shouldSyncDay[$dayKey] && $rolloverTarget !== null) {
+                        $targetShifts = $shifts;
+                        $otherSourceIds = $this->rolloverSourcesFor($rolloverTarget)
+                            ->pluck('id')
+                            ->map(fn ($id): int => (int) $id)
+                            ->reject(fn (int $id): bool => $id === (int) $machine->id)
+                            ->values()
+                            ->all();
+
+                        if ($otherSourceIds !== []) {
+                            $activeOtherIds = ProductionPlanItem::query()
+                                ->where('production_plan_id', $plan->id)
+                                ->whereIn('machine_id', $otherSourceIds)
+                                ->where('target_d', '>', 0)
+                                ->distinct()
+                                ->pluck('machine_id')
+                                ->all();
+
+                            if ($activeOtherIds !== []) {
+                                $otherMaxShift = (int) (ProductionPlanMachineDay::query()
+                                    ->where('production_plan_id', $plan->id)
+                                    ->whereIn('machine_id', $activeOtherIds)
+                                    ->max('shift_count') ?? 0);
+                                $targetShifts = max($targetShifts, $otherMaxShift);
+                            }
+                        }
+
                         ProductionPlanMachineDay::updateOrCreate(
                             [
                                 'production_plan_id' => $plan->id,
                                 'machine_id' => $rolloverTarget->id,
                             ],
                             [
-                                'shift_count' => $shifts,
+                                'shift_count' => $targetShifts,
                             ],
                         );
                     }

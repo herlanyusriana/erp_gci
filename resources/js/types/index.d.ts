@@ -606,10 +606,40 @@ export interface MaterialIssueFifoOverride {
     decision_notes: string | null;
 }
 
+export interface ReinforcePairMeta {
+    model: string;
+    role: 'blank' | 'left' | 'right';
+    blank_part_id: number;
+    blank_part_number: string;
+    blank_part_name: string;
+    blank_model: string | null;
+    left_part_id: number;
+    left_part_number: string;
+    left_part_name: string;
+    left_model: string | null;
+    right_part_id: number;
+    right_part_number: string;
+    right_part_name: string;
+    right_model: string | null;
+}
+
+export interface ReinforceFamilyMember {
+    id: number;
+    wo_no: string;
+    role: 'blank' | 'left' | 'right' | 'fg';
+    status: string;
+    qty: number;
+    produced_qty: number;
+    active_plans_count: number;
+    is_current: boolean;
+    part: Pick<Part, 'id' | 'part_number' | 'part_name' | 'model'> | null;
+}
+
 export interface WorkOrder {
     id: number;
     wo_no: string;
     part_id: number;
+    parent_work_order_id?: number | null;
     qty: number;
     status: string;
     planned_date: string | null;
@@ -624,6 +654,19 @@ export interface WorkOrder {
         part_type?: PartType | null;
         uom?: Uom | null;
     }) | null;
+    parent_work_order?: {
+        id: number;
+        wo_no: string;
+        status: string;
+        part?: Pick<Part, 'id' | 'part_number' | 'model'> | null;
+    } | null;
+    child_work_orders?: Array<{
+        id: number;
+        parent_work_order_id: number | null;
+        wo_no: string;
+        status: string;
+        part?: Pick<Part, 'id' | 'part_number' | 'model'> | null;
+    }>;
     items?: WorkOrderItem[];
     consumptions?: WorkOrderConsumption[];
 }

@@ -5,11 +5,14 @@ namespace App\Http\Controllers;
 use App\Models\Machine;
 use App\Models\Part;
 use App\Models\PartStock;
+use App\Models\ProductionPlanItem;
+use App\Models\ProductionResult;
 use App\Models\WorkOrder;
 use App\Models\WorkOrderItem;
 use App\Services\ProductionResultService;
 use App\Services\ReceiveMaterialService;
 use App\Services\WoService;
+use App\Support\ReinforceSharedBlankSetup;
 use App\Support\UomCatalog;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -32,14 +35,25 @@ class WorkOrderController extends Controller
         Gate::authorize('viewAny', WorkOrder::class);
 
         $workOrders = WorkOrder::query()
-            ->with(['part:id,part_number,part_name,model,part_type_id', 'part.partType:id,code,name'])
+            ->with([
+                'part:id,part_number,part_name,model,part_type_id',
+                'part.partType:id,code,name',
+                'parentWorkOrder:id,wo_no,part_id,status',
+                'parentWorkOrder.part:id,part_number,model',
+                'childWorkOrders:id,parent_work_order_id,wo_no,part_id,status',
+                'childWorkOrders.part:id,part_number,model',
+            ])
             ->withCount('items')
             ->when($request->input('search'), function ($q, $search) {
-                $q->where('wo_no', 'ilike', "%{$search}%")
-                    ->orWhereHas('part', function ($w) use ($search) {
-                        $w->where('part_number', 'ilike', "%{$search}%")
-                            ->orWhere('part_name', 'ilike', "%{$search}%");
-                    });
+                $q->where(function ($sub) use ($search) {
+                    $sub->where('wo_no', 'ilike', "%{$search}%")
+                        ->orWhereHas('part', function ($w) use ($search) {
+                            $w->where('part_number', 'ilike', "%{$search}%")
+                                ->orWhere('part_name', 'ilike', "%{$search}%");
+                        })
+                        ->orWhereHas('parentWorkOrder', fn ($p) => $p->where('wo_no', 'ilike', "%{$search}%"))
+                        ->orWhereHas('childWorkOrders', fn ($c) => $c->where('wo_no', 'ilike', "%{$search}%"));
+                });
             })
             ->when($request->input('status'), fn ($q, $status) => $q->where('status', $status))
             ->orderByDesc('created_at')
@@ -67,6 +81,7 @@ class WorkOrderController extends Controller
 
         return Inertia::render('Production/WorkOrder/Create', [
             'fgParts' => $fgParts,
+            'reinforceMetadata' => ReinforceSharedBlankSetup::activePairMetadataByPartId(),
         ]);
     }
 
@@ -79,6 +94,7 @@ class WorkOrderController extends Controller
             'qty' => ['required', 'numeric', 'min:0.0001'],
             'planned_date' => ['nullable', 'date'],
             'remarks' => ['nullable', 'string', 'max:2000'],
+            'single_side' => ['sometimes', 'boolean'],
         ]);
 
         $canProduce = Part::query()
@@ -96,22 +112,35 @@ class WorkOrderController extends Controller
             throw ValidationException::withMessages(['part_id' => __('Belum ada BOM aktif untuk part ini.')]);
         }
 
-        [$workOrderId, $warnings] = $this->woService->createWorkOrder(
+        $result = $this->woService->createReinforcePackageOrSingle(
             (int) $validated['part_id'],
             (float) $validated['qty'],
             $validated['planned_date'] ?? null,
             $validated['remarks'] ?? null,
             (int) auth()->id(),
+            (bool) ($validated['single_side'] ?? false),
         );
+
+        $workOrderId = $result['primary_id'];
+        $warnings = $result['warnings'];
+        $packageNos = collect($result['work_orders'])->pluck('wo_no')->implode(', ');
 
         if (count($warnings) > 0) {
             return redirect()
                 ->route('work-orders.show', $workOrderId)
-                ->with('error', __('WO dibuat, tapi ada kekurangan stok: :details', ['details' => implode(' · ', array_slice($warnings, 0, 5)).(count($warnings) > 5 ? ' …' : '')]));
+                ->with('error', __($result['is_package']
+                    ? 'Paket WO Reinforce (:nos) dibuat, tapi ada kekurangan stok: :details'
+                    : 'WO dibuat, tapi ada kekurangan stok: :details', [
+                        'nos' => $packageNos,
+                        'details' => implode(' · ', array_slice($warnings, 0, 5)).(count($warnings) > 5 ? ' …' : ''),
+                    ]));
         }
 
         return redirect()
-            ->route('work-orders.show', $workOrderId)->with('success', __('Work Order dibuat.'));
+            ->route('work-orders.show', $workOrderId)
+            ->with('success', $result['is_package']
+                ? __('Paket 3 WO Reinforce dibuat: :nos.', ['nos' => $packageNos])
+                : __('Work Order dibuat.'));
     }
 
     public function show(WorkOrder $workOrder): Response
@@ -123,11 +152,19 @@ class WorkOrderController extends Controller
             'items' => fn ($q) => $q->with(['process', 'machine', 'parentPart', 'childPart.partSubstitutes.substitutePart', 'selectedPart', 'allocations.part']),
             'consumptions',
         ]);
-        $activePlans = $workOrder->planItems()
+
+        $familyMembers = $workOrder->familyWorkOrders();
+        $familyIds = $familyMembers->pluck('id')->all();
+
+        $activePlanRows = ProductionPlanItem::query()
+            ->whereIn('work_order_id', $familyIds)
             ->where('target_d', '>', 0)
             ->with(['plan:id,plan_date', 'machine:id,machine_name'])
-            ->get()
+            ->get();
+
+        $activePlans = $activePlanRows
             ->map(fn ($pi): ?array => $pi->plan?->plan_date ? [
+                'work_order_id' => (int) $pi->work_order_id,
                 'date' => $pi->plan->plan_date->toDateString(),
                 'machine_name' => $pi->machine?->machine_name,
                 'qty' => (float) $pi->target_d,
@@ -136,12 +173,61 @@ class WorkOrderController extends Controller
             ->sortBy('date')
             ->values()
             ->all();
+
+        $reinforceFamily = [];
+        if ($familyMembers->count() > 1) {
+            $familyMembers->loadMissing(['part:id,part_number,part_name,model']);
+            $producedByWoPart = ProductionResult::query()
+                ->whereIn('work_order_id', $familyIds)
+                ->selectRaw('work_order_id, parent_part_id, SUM(qty_good) AS produced')
+                ->groupBy('work_order_id', 'parent_part_id')
+                ->get()
+                ->groupBy('work_order_id');
+
+            $activePlansByWo = $activePlanRows->groupBy('work_order_id');
+
+            $reinforceFamily = $familyMembers->map(function (WorkOrder $member) use ($producedByWoPart, $activePlansByWo, $workOrder): array {
+                $pairInfo = ReinforceSharedBlankSetup::findPairByPartNumber($member->part?->part_number);
+                $role = $pairInfo['role'] ?? ($member->parent_work_order_id === null ? 'blank' : 'fg');
+                $memberProducedRows = $producedByWoPart->get($member->id, collect());
+                $produced = $role === 'blank'
+                    ? (float) ($memberProducedRows->max('produced') ?? 0)
+                    : (float) ($memberProducedRows->firstWhere('parent_part_id', $member->part_id)?->produced ?? 0);
+
+                return [
+                    'id' => (int) $member->id,
+                    'wo_no' => $member->wo_no,
+                    'role' => $role,
+                    'status' => $member->status,
+                    'qty' => (float) $member->qty,
+                    'produced_qty' => round($produced, 4),
+                    'active_plans_count' => $activePlansByWo->get($member->id, collect())->count(),
+                    'is_current' => (int) $member->id === (int) $workOrder->id,
+                    'part' => $member->part ? [
+                        'id' => (int) $member->part->id,
+                        'part_number' => $member->part->part_number,
+                        'part_name' => $member->part->part_name,
+                        'model' => $member->part->model,
+                    ] : null,
+                ];
+            })->sortBy(fn (array $row): array => [
+                match ($row['role']) {
+                    'blank' => 0,
+                    'left' => 1,
+                    'right' => 2,
+                    default => 3,
+                },
+                $row['id'],
+            ])->values()->all();
+        }
+
         $machines = Machine::query()->where('is_active', true)->orderBy('machine_name')->get(['id', 'machine_code', 'machine_name']);
 
         return Inertia::render('Production/WorkOrder/Show', [
             'workOrder' => $workOrder,
             'machines' => $machines,
             'activePlans' => $activePlans,
+            'reinforceFamily' => $reinforceFamily,
             'can' => [
                 'release' => Gate::allows('release', $workOrder),
                 'complete' => Gate::allows('update', $workOrder),
@@ -371,45 +457,62 @@ class WorkOrderController extends Controller
     {
         Gate::authorize('update', $workOrder);
 
+        $family = $workOrder->familyWorkOrders();
         $this->woService->cancel($workOrder, (int) auth()->id());
 
         return redirect()
-            ->route('work-orders.show', $workOrder)->with('success', __('WO dibatalkan.'));
+            ->route('work-orders.show', $workOrder)
+            ->with('success', $family->count() > 1
+                ? __('Paket WO Reinforce dibatalkan (:nos).', ['nos' => $family->pluck('wo_no')->implode(', ')])
+                : __('WO dibatalkan.'));
     }
 
     public function destroy(WorkOrder $workOrder): RedirectResponse
     {
         Gate::authorize('delete', $workOrder);
 
+        $deletedNos = '';
+
         // WO soft-delete → FK cascade tidak jalan, jadi lepas booking manual
-        // supaya stok tidak terkunci selamanya.
-        $blockedMessage = DB::transaction(function () use ($workOrder): ?string {
-            $workOrder = WorkOrder::query()->lockForUpdate()->findOrFail($workOrder->id);
-            $activePlanItems = $workOrder->planItems()
+        // supaya stok tidak terkunci selamanya. Untuk paket Reinforce, hapus 1 paket sekaligus.
+        $blockedMessage = DB::transaction(function () use ($workOrder, &$deletedNos): ?string {
+            $lockedTarget = WorkOrder::query()->lockForUpdate()->findOrFail($workOrder->id);
+            $familyIds = $lockedTarget->familyWorkOrders()->pluck('id')->all();
+            $members = WorkOrder::query()
+                ->whereIn('id', $familyIds)
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get();
+
+            $activePlanItems = ProductionPlanItem::query()
+                ->whereIn('work_order_id', $familyIds)
                 ->where('target_d', '>', 0)
-                ->with(['plan:id,plan_date', 'machine:id,machine_name'])
+                ->with(['workOrder:id,wo_no', 'plan:id,plan_date', 'machine:id,machine_name'])
                 ->get();
 
             if ($activePlanItems->isNotEmpty()) {
                 $planSummary = $activePlanItems
-                    ->groupBy(fn ($pi): string => $pi->plan?->plan_date?->toDateString() ?? '?')
-                    ->map(function ($group, string $planDate): string {
+                    ->groupBy(fn ($pi): string => ($pi->workOrder?->wo_no ? $pi->workOrder->wo_no.' @ ' : '').($pi->plan?->plan_date?->toDateString() ?? '?'))
+                    ->map(function ($group, string $label): string {
                         $machines = $group->pluck('machine.machine_name')->filter()->unique()->implode(', ');
 
-                        return $machines !== '' ? "{$planDate} ({$machines})" : $planDate;
+                        return $machines !== '' ? "{$label} ({$machines})" : $label;
                     })
                     ->values()
                     ->implode('; ');
 
                 return __('WO :number tidak dapat dihapus karena masih memiliki rencana di Production Plan (:plans). Hapus rencana di Production Plan terlebih dahulu.', [
-                    'number' => $workOrder->wo_no,
+                    'number' => $members->pluck('wo_no')->implode(', '),
                     'plans' => $planSummary,
                 ]);
             }
 
-            $workOrder->planItems()->delete();
-            $this->receiveService->releaseBookings($workOrder->id, null, (int) auth()->id());
-            $workOrder->delete();
+            $deletedNos = $members->pluck('wo_no')->implode(', ');
+            foreach ($members as $member) {
+                $member->planItems()->delete();
+                $this->receiveService->releaseBookings($member->id, null, (int) auth()->id());
+                $member->delete();
+            }
 
             return null;
         });
@@ -418,6 +521,8 @@ class WorkOrderController extends Controller
             return back()->with('error', $blockedMessage);
         }
 
-        return redirect()->route('work-orders.index')->with('success', __('WO dihapus.'));
+        return redirect()->route('work-orders.index')->with('success', str_contains($deletedNos, ',')
+            ? __('Paket WO Reinforce dihapus (:nos).', ['nos' => $deletedNos])
+            : __('WO dihapus.'));
     }
 }

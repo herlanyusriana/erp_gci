@@ -6,13 +6,14 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Support\Collection;
 
 class WorkOrder extends Model
 {
     use SoftDeletes;
 
     protected $fillable = [
-        'wo_no', 'part_id', 'qty', 'status',
+        'wo_no', 'part_id', 'parent_work_order_id', 'qty', 'status',
         'planned_date', 'released_at', 'completed_at',
         'remarks', 'created_by', 'updated_by',
     ];
@@ -29,6 +30,33 @@ class WorkOrder extends Model
     public function part(): BelongsTo
     {
         return $this->belongsTo(Part::class);
+    }
+
+    public function parentWorkOrder(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'parent_work_order_id');
+    }
+
+    public function childWorkOrders(): HasMany
+    {
+        return $this->hasMany(self::class, 'parent_work_order_id')->orderBy('id');
+    }
+
+    /**
+     * Mengembalikan seluruh anggota paket WO Reinforce (Induk TPL + Anak L/R),
+     * atau hanya WO ini sendiri bila WO berdiri sendiri.
+     *
+     * @return Collection<int, self>
+     */
+    public function familyWorkOrders(): Collection
+    {
+        $root = $this->parent_work_order_id !== null
+            ? (self::query()->with('childWorkOrders')->find($this->parent_work_order_id) ?? $this)
+            : $this->loadMissing('childWorkOrders');
+
+        $members = (new \Illuminate\Database\Eloquent\Collection([$root]))->merge($root->childWorkOrders);
+
+        return $members->unique('id')->values();
     }
 
     public function items(): HasMany

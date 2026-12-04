@@ -14,6 +14,7 @@ import type {
     ProductionPlan,
     ProductionPlanBoardMachine,
     ProductionPlanMachineRow,
+    ReinforcePairMeta,
 } from '@/types';
 
 type PartOpt = Pick<Part, 'id' | 'part_number' | 'part_name' | 'model'>;
@@ -97,6 +98,7 @@ const props = defineProps<{
     machines: ProductionPlanBoardMachine[];
     availWorkOrders: AvailWorkOrderSummary[];
     fgParts: PartOpt[];
+    reinforceMetadata?: Record<number, ReinforcePairMeta>;
     histories: PlanHistory[];
     canManage: boolean;
     canCreateWo: boolean;
@@ -341,7 +343,21 @@ const createWoForm = useForm({
     plan_date: props.date,
     fg_part_id: '',
     qty: '',
+    single_side: false,
 });
+
+const selectedCreateReinforce = computed<ReinforcePairMeta | null>(() => {
+    const id = Number(createWoForm.fg_part_id);
+    if (!Number.isFinite(id) || id <= 0) return null;
+    return props.reinforceMetadata?.[id] ?? null;
+});
+
+watch(
+    () => createWoForm.fg_part_id,
+    () => {
+        createWoForm.single_side = false;
+    },
+);
 
 function openCreateWo() {
     createWoForm.reset();
@@ -388,7 +404,21 @@ const inlineWoForm = useForm({
     plan_date: props.date,
     fg_part_id: '',
     qty: '',
+    single_side: false,
 });
+
+const selectedInlineReinforce = computed<ReinforcePairMeta | null>(() => {
+    const id = Number(inlineWoForm.fg_part_id);
+    if (!Number.isFinite(id) || id <= 0) return null;
+    return props.reinforceMetadata?.[id] ?? null;
+});
+
+watch(
+    () => inlineWoForm.fg_part_id,
+    () => {
+        inlineWoForm.single_side = false;
+    },
+);
 
 const overloadPrompt = ref<OverloadPrompt | null>(null);
 const unusedShiftItems = ref<UnusedShiftItem[]>([]);
@@ -1593,6 +1623,43 @@ function submitInlineCreateWo() {
                             <label class="mb-1 block text-xs font-medium text-ink-primary">{{ t('production.finishedGood') }}</label>
                             <FinishedGoodPicker v-model="inlineWoForm.fg_part_id" :options="inlineFgOptions" />
                             <InputError :message="inlineWoForm.errors.fg_part_id" class="mt-1" />
+                            <div
+                                v-if="selectedInlineReinforce"
+                                class="mt-2 space-y-2 rounded-lg border border-primary/30 bg-surface p-2.5 text-xs"
+                            >
+                                <div class="font-semibold text-primary">
+                                    {{ t('production.reinforcePackageTitle', { model: selectedInlineReinforce.model }) }}
+                                </div>
+                                <p class="text-ink-secondary">{{ t('production.reinforcePackageBody') }}</p>
+                                <div class="space-y-1 rounded border border-borderline bg-background p-2 text-[11px] text-ink-primary">
+                                    <div class="flex flex-wrap items-center justify-between gap-2">
+                                        <span class="font-medium text-ink-secondary">{{ t('production.reinforceParentLabel') }}</span>
+                                        <span>{{ selectedInlineReinforce.blank_part_number }} · {{ selectedInlineReinforce.blank_part_name }} · {{ selectedInlineReinforce.blank_model || '—' }}</span>
+                                    </div>
+                                    <div class="flex flex-wrap items-center justify-between gap-2">
+                                        <span class="font-medium text-ink-secondary">{{ t('production.reinforceLeftLabel') }}</span>
+                                        <span>{{ selectedInlineReinforce.left_part_number }} · {{ selectedInlineReinforce.left_part_name }} · {{ selectedInlineReinforce.left_model || '—' }}</span>
+                                    </div>
+                                    <div class="flex flex-wrap items-center justify-between gap-2">
+                                        <span class="font-medium text-ink-secondary">{{ t('production.reinforceRightLabel') }}</span>
+                                        <span>{{ selectedInlineReinforce.right_part_number }} · {{ selectedInlineReinforce.right_part_name }} · {{ selectedInlineReinforce.right_model || '—' }}</span>
+                                    </div>
+                                </div>
+                                <label
+                                    v-if="selectedInlineReinforce.role !== 'blank'"
+                                    class="flex cursor-pointer items-start gap-2 pt-0.5 text-ink-primary"
+                                >
+                                    <input
+                                        v-model="inlineWoForm.single_side"
+                                        type="checkbox"
+                                        class="mt-0.5 rounded border-borderline text-primary focus:ring-primary"
+                                    />
+                                    <span>
+                                        <span class="block font-medium">{{ t('production.reinforceSingleSideToggle') }}</span>
+                                        <span class="block text-[11px] text-ink-secondary">{{ t('production.reinforceSingleSideHint') }}</span>
+                                    </span>
+                                </label>
+                            </div>
                         </div>
                         <div class="sm:col-span-3">
                             <label for="inline-wo-qty" class="mb-1 block text-xs font-medium text-ink-primary">{{ t('production.woQty') }}</label>
@@ -2095,6 +2162,44 @@ function submitInlineCreateWo() {
                     <label class="mb-1 block text-sm font-medium text-ink-primary">{{ t('production.finishedGood') }}</label>
                     <FinishedGoodPicker v-model="createWoForm.fg_part_id" :options="fgParts" />
                     <InputError :message="createWoForm.errors.fg_part_id" class="mt-1" />
+                </div>
+
+                <div
+                    v-if="selectedCreateReinforce"
+                    class="space-y-2 rounded-lg border border-primary/30 bg-primary-light/30 p-3 text-xs"
+                >
+                    <div class="font-semibold text-primary">
+                        {{ t('production.reinforcePackageTitle', { model: selectedCreateReinforce.model }) }}
+                    </div>
+                    <p class="text-ink-secondary">{{ t('production.reinforcePackageBody') }}</p>
+                    <div class="space-y-1 rounded border border-borderline bg-surface p-2 text-[11px] text-ink-primary">
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <span class="font-medium text-ink-secondary">{{ t('production.reinforceParentLabel') }}</span>
+                            <span>{{ selectedCreateReinforce.blank_part_number }} · {{ selectedCreateReinforce.blank_part_name }} · {{ selectedCreateReinforce.blank_model || '—' }}</span>
+                        </div>
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <span class="font-medium text-ink-secondary">{{ t('production.reinforceLeftLabel') }}</span>
+                            <span>{{ selectedCreateReinforce.left_part_number }} · {{ selectedCreateReinforce.left_part_name }} · {{ selectedCreateReinforce.left_model || '—' }}</span>
+                        </div>
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <span class="font-medium text-ink-secondary">{{ t('production.reinforceRightLabel') }}</span>
+                            <span>{{ selectedCreateReinforce.right_part_number }} · {{ selectedCreateReinforce.right_part_name }} · {{ selectedCreateReinforce.right_model || '—' }}</span>
+                        </div>
+                    </div>
+                    <label
+                        v-if="selectedCreateReinforce.role !== 'blank'"
+                        class="flex cursor-pointer items-start gap-2 pt-1 text-ink-primary"
+                    >
+                        <input
+                            v-model="createWoForm.single_side"
+                            type="checkbox"
+                            class="mt-0.5 rounded border-borderline text-primary focus:ring-primary"
+                        />
+                        <span>
+                            <span class="block font-medium">{{ t('production.reinforceSingleSideToggle') }}</span>
+                            <span class="block text-[11px] text-ink-secondary">{{ t('production.reinforceSingleSideHint') }}</span>
+                        </span>
+                    </label>
                 </div>
 
                 <div>

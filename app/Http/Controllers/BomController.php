@@ -127,23 +127,27 @@ class BomController extends Controller
      *
      * @return array<string, mixed>
      */
-    private function rules(): array
+    private function rules(bool $rejectTrashedRefs = true): array
     {
+        $partExists = $rejectTrashedRefs ? Rule::exists('parts', 'id')->withoutTrashed() : 'exists:parts,id';
+        $processExists = $rejectTrashedRefs ? Rule::exists('processes', 'id')->withoutTrashed() : 'exists:processes,id';
+        $machineExists = $rejectTrashedRefs ? Rule::exists('machines', 'id')->withoutTrashed() : 'exists:machines,id';
+
         return [
             'part_id' => [
-                'required', 'integer', 'exists:parts,id',
+                'required', 'integer', $partExists,
                 Rule::unique('boms', 'part_id')->withoutTrashed(),
             ],
             'version' => ['nullable', 'string', 'max:50'],
             'items' => ['required', 'array', 'min:1'],
             'items.*.sequence' => ['nullable', 'integer', 'min:0'],
-            'items.*.process_id' => ['nullable', 'integer', 'exists:processes,id'],
-            'items.*.machine_id' => ['nullable', 'integer', 'exists:machines,id'],
-            'items.*.parent_part_id' => ['nullable', 'integer', 'exists:parts,id'],
+            'items.*.process_id' => ['nullable', 'integer', $processExists],
+            'items.*.machine_id' => ['nullable', 'integer', $machineExists],
+            'items.*.parent_part_id' => ['nullable', 'integer', $partExists],
             'items.*.parent_part_name' => ['nullable', 'string', 'max:255'],
             'items.*.parent_qty' => ['nullable', 'numeric', 'min:0'],
             'items.*.parent_uom' => ['nullable', 'string', 'max:20'],
-            'items.*.child_part_id' => ['required', 'integer', 'exists:parts,id'],
+            'items.*.child_part_id' => ['required', 'integer', $partExists],
             'items.*.child_part_name' => ['nullable', 'string', 'max:255'],
             'items.*.size' => ['nullable', 'string', 'max:100'],
             'items.*.child_qty' => [
@@ -151,10 +155,18 @@ class BomController extends Controller
                 'numeric',
                 'min:0',
                 function (string $attribute, mixed $value, \Closure $fail): void {
+                    if ($value === null || $value === '' || ! is_numeric($value)) {
+                        return;
+                    }
+
                     $index = explode('.', $attribute)[1] ?? null;
-                    $outputType = $index !== null ? request()->input("items.{$index}.output_type", BomItem::OUTPUT_NORMAL) : BomItem::OUTPUT_NORMAL;
+                    $outputType = $index !== null
+                        ? (request()->input("items.{$index}.output_type") ?: BomItem::OUTPUT_NORMAL)
+                        : BomItem::OUTPUT_NORMAL;
+
                     if ($outputType !== BomItem::OUTPUT_BYPRODUCT && (float) $value <= 0) {
-                        $fail(__('validation.gt.numeric', ['attribute' => $attribute, 'value' => 0]));
+                        $label = trans('validation.attributes')['items.*.child_qty'] ?? $attribute;
+                        $fail(__('validation.gt.numeric', ['attribute' => $label, 'value' => 0]));
                     }
                 },
             ],
@@ -188,21 +200,24 @@ class BomController extends Controller
         }
         $normalized['output_type'] ??= BomItem::OUTPUT_NORMAL;
 
-        $parts = Part::query()
+        $parts = Part::withTrashed()
             ->whereIn('id', array_filter([$normalized['child_part_id'], $normalized['parent_part_id']]))
             ->get(['id', 'part_number', 'part_name', 'size'])
             ->keyBy('id');
 
+        $childPart = $normalized['child_part_id'] !== null ? $parts->get((int) $normalized['child_part_id']) : null;
+        $parentPart = $normalized['parent_part_id'] !== null ? $parts->get((int) $normalized['parent_part_id']) : null;
+
         if ($normalized['child_part_name'] === null) {
-            $normalized['child_part_name'] = $parts[(int) $normalized['child_part_id']]?->part_name;
+            $normalized['child_part_name'] = $childPart?->part_name;
         }
         if ($normalized['parent_part_id'] !== null && $normalized['parent_part_name'] === null) {
-            $normalized['parent_part_name'] = $parts[(int) $normalized['parent_part_id']]?->part_name;
+            $normalized['parent_part_name'] = $parentPart?->part_name;
         }
 
         // Size mengikuti master material (child part); placeholder `-` dianggap
         // kosong. Nilai kiriman hanya dipakai bila master belum punya size.
-        $masterSize = trim((string) $parts[(int) $normalized['child_part_id']]?->size);
+        $masterSize = trim((string) $childPart?->size);
         if ($masterSize !== '' && $masterSize !== '-') {
             $normalized['size'] = $masterSize;
         }
@@ -335,7 +350,7 @@ class BomController extends Controller
      */
     private function updateRules(): array
     {
-        $rules = $this->rules();
+        $rules = $this->rules(false);
         $rules['part_id'] = ['required', 'integer', 'exists:parts,id'];
         $rules['items.*.child_qty'] = ['required', 'numeric', 'gte:0'];
 

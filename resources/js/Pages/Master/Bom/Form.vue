@@ -162,19 +162,41 @@ const sizeFromMaster = (r: ItemRow) => r.size !== '' && r.size === masterSizeFor
  */
 function onChildChange(r: ItemRow) {
     const part = props.materials.find((p) => p.id === Number(r.child_part_id));
-    if (!part) return;
-    if (r.child_part_name === '') r.child_part_name = part.part_name;
-    if (r.uom_rm === '') r.uom_rm = part.uom?.code ?? '';
+    if (!part) {
+        r.child_part_name = '';
+        r.uom_rm = '';
+        r.size = '';
 
+        return;
+    }
+
+    r.child_part_name = part.part_name ?? '';
+    r.uom_rm = part.uom?.code ?? '';
     r.size = masterSizeFor(r.child_part_id) ?? '';
 }
 
 function onParentChange(r: ItemRow) {
     const part = props.materials.find((p) => p.id === Number(r.parent_part_id));
-    if (!part) return;
-    if (r.parent_part_name === '') r.parent_part_name = part.part_name;
-    if (r.parent_uom === '') r.parent_uom = part.uom?.code ?? '';
+    if (!part) {
+        r.parent_part_name = '';
+        r.parent_uom = '';
+
+        return;
+    }
+
+    r.parent_part_name = part.part_name ?? '';
+    r.parent_uom = part.uom?.code ?? '';
 }
+
+const fgPartOptions = computed(() =>
+    props.fgParts.map((part) => ({
+        ...part,
+        sublabel: [part.part_name, part.model]
+            .map((value) => (value ?? '').trim())
+            .filter((segment) => segment !== '')
+            .join(' · '),
+    })),
+);
 
 /**
  * Index error server untuk baris layar ke-`uiIndex`. Sebelum submit pertama
@@ -248,17 +270,17 @@ function submit() {
     submittedRows.value = filled.map(({ number }) => number);
 
     form.items = filled.map(({ row: r }) => ({
-        sequence: r.sequence === '' ? null : Number(r.sequence),
-        process_id: r.process_id === '' ? null : Number(r.process_id),
-        machine_id: r.machine_id === '' ? null : Number(r.machine_id),
-        parent_part_id: r.parent_part_id === '' ? null : Number(r.parent_part_id),
+        sequence: r.sequence === '' || r.sequence == null ? null : Number(r.sequence),
+        process_id: r.process_id === '' || r.process_id == null ? null : Number(r.process_id),
+        machine_id: r.machine_id === '' || r.machine_id == null ? null : Number(r.machine_id),
+        parent_part_id: r.parent_part_id === '' || r.parent_part_id == null ? null : Number(r.parent_part_id),
         parent_part_name: r.parent_part_name,
-        parent_qty: r.parent_qty === '' ? null : Number(r.parent_qty),
+        parent_qty: r.parent_qty === '' || r.parent_qty == null ? null : Number(r.parent_qty),
         parent_uom: r.parent_uom,
-        child_part_id: r.child_part_id === '' ? null : Number(r.child_part_id),
+        child_part_id: r.child_part_id === '' || r.child_part_id == null ? null : Number(r.child_part_id),
         child_part_name: r.child_part_name,
         size: r.size,
-        child_qty: r.child_qty === '' ? null : Number(r.child_qty),
+        child_qty: r.child_qty === '' || r.child_qty == null ? null : Number(r.child_qty),
         uom_rm: r.uom_rm,
         special_code: r.special_code,
         source: r.source,
@@ -293,10 +315,10 @@ const fieldClass = 'mt-1 w-full rounded-lg border-borderline bg-surface px-3 py-
                         <div class="mt-1">
                             <SearchableSelect
                                 v-model="form.part_id"
-                                :options="fgParts"
+                                :options="fgPartOptions"
                                 value-key="id"
                                 label-key="part_number"
-                                sublabel-key="part_name"
+                                sublabel-key="sublabel"
                                 :placeholder="t('master.selectFgPart')"
                                 :disabled="editing"
                                 :aria-label="t('master.fgPart')"

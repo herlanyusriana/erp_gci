@@ -616,4 +616,95 @@ class BomMaintenanceTest extends TestCase
             'Item Work Order adalah salinan saat dibuat dan tidak boleh ikut berubah saat BOM diedit.',
         );
     }
+
+    public function test_store_accepts_minimal_ui_payload_for_fg_or_wip_and_renders_show(): void
+    {
+        $wip = $this->makePart('WIP', 'WIPBOM');
+        $child = $this->makePart('MATERIAL');
+
+        $response = $this->followingRedirects()->post(route('boms.store'), [
+            'part_id' => $wip->id,
+            'version' => '1.0',
+            'items' => [[
+                'sequence' => null,
+                'process_id' => null,
+                'machine_id' => null,
+                'parent_part_id' => null,
+                'parent_part_name' => '',
+                'parent_qty' => null,
+                'parent_uom' => '',
+                'child_part_id' => $child->id,
+                'child_part_name' => $child->part_name,
+                'size' => '',
+                'child_qty' => 1,
+                'uom_rm' => 'PCS',
+                'special_code' => '',
+                'source' => '',
+                'output_type' => BomItem::OUTPUT_NORMAL,
+            ]],
+        ]);
+
+        $response
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Master/Bom/Show')
+                ->where('bom.part_id', $wip->id)
+                ->has('bom.items', 1));
+    }
+
+    public function test_store_rejects_soft_deleted_parts_without_crashing(): void
+    {
+        $fg = $this->makeFgWithoutBom();
+        $deletedChild = $this->makePart('MATERIAL');
+        $deletedChild->delete();
+
+        $this->post(route('boms.store'), $this->payload($fg, [
+            $this->item(['child_part_id' => $deletedChild->id]),
+        ]))
+            ->assertSessionHasErrors(['items.0.child_part_id']);
+
+        $deletedFg = $this->makeFgWithoutBom();
+        $deletedFg->delete();
+
+        $this->post(route('boms.store'), $this->payload($deletedFg, [$this->item()]))
+            ->assertSessionHasErrors(['part_id']);
+
+        $this->assertSame(0, Bom::withTrashed()->whereIn('part_id', [$fg->id, $deletedFg->id])->count());
+    }
+
+    public function test_store_zero_quantity_error_uses_readable_column_name(): void
+    {
+        $fg = $this->makeFgWithoutBom();
+
+        $this->post(route('boms.store'), $this->payload($fg, [$this->item(['child_qty' => 0])]))
+            ->assertSessionHasErrors('items.0.child_qty');
+
+        $message = (string) session('errors')->first('items.0.child_qty');
+        $label = trans('validation.attributes')['items.*.child_qty'] ?? null;
+
+        $this->assertNotNull($label);
+        $this->assertStringNotContainsString('items.0.child_qty', $message);
+        $this->assertStringContainsString($label, $message);
+    }
+
+    public function test_create_form_includes_model_for_fg_parts_picker(): void
+    {
+        $fg = $this->makePart('FG', 'BOMMODEL');
+        $fg->update(['model' => 'OMEGA 9']);
+
+        $this->get(route('boms.create'))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Master/Bom/Form')
+                ->where('fgParts', function ($parts) use ($fg) {
+                    $row = collect($parts)->firstWhere('id', $fg->id);
+
+                    return $row !== null && ($row['model'] ?? null) === 'OMEGA 9';
+                }));
+
+        $source = file_get_contents(resource_path('js/Pages/Master/Bom/Form.vue'));
+        $this->assertNotFalse($source);
+        $this->assertStringContainsString('fgPartOptions', $source);
+        $this->assertStringContainsString('part.model', $source);
+    }
 }

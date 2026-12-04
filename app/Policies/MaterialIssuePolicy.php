@@ -9,7 +9,7 @@ class MaterialIssuePolicy
 {
     public function viewAny(User $user): bool
     {
-        return $user->hasPermission('stock.issue');
+        return $user->hasAnyPermission(['stock.issue', 'stock.issue_approve']);
     }
 
     public function view(User $user, MaterialIssue $materialIssue): bool

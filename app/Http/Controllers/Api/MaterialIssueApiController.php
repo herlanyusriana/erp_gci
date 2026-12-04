@@ -2,16 +2,19 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Events\MaterialIssueFifoOverrideUpdated;
 use App\Http\Controllers\Controller;
 use App\Models\ConfigMaster;
 use App\Models\Machine;
 use App\Models\MachineDowntime;
+use App\Models\MaterialIssueFifoOverride;
 use App\Models\Part;
 use App\Models\PartStock;
 use App\Models\WorkOrder;
 use App\Models\WorkOrderItem;
 use App\Services\DailyScheduleService;
 use App\Services\MaterialIssueBundleService;
+use App\Services\MaterialIssueFifoService;
 use App\Services\ProductionReceiptService;
 use App\Services\ProductionResultService;
 use App\Services\ProductionSessionService;
@@ -23,6 +26,7 @@ use App\Support\ProductionPeriods;
 use App\Support\UomCatalog;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -796,5 +800,170 @@ class MaterialIssueApiController extends Controller
                 'shortages' => $shortages,
             ],
         ]);
+    }
+
+    /**
+     * Ajukan persetujuan penggunaan invoice di luar rekomendasi FIFO ("Propose Pakai").
+     */
+    public function proposeFifoOverride(Request $request, WorkOrder $workOrder): JsonResponse
+    {
+        Gate::authorize('issue', $workOrder);
+
+        $data = $request->validate([
+            'work_order_item_id' => ['required', 'integer'],
+            'tag' => ['required', 'string', 'max:255'],
+            'part_id' => ['nullable', 'integer', 'exists:parts,id'],
+            'reason' => ['nullable', 'string', 'max:500'],
+            'operator_name' => ['nullable', 'string', 'max:120'],
+        ]);
+
+        /** @var WorkOrderItem $item */
+        $item = WorkOrderItem::query()
+            ->with(['allocations'])
+            ->findOrFail((int) $data['work_order_item_id']);
+
+        abort_unless((int) $item->work_order_id === (int) $workOrder->id, 404);
+
+        $allowedIds = $this->woService->allowedPartIdsForItem($item);
+        $tagTrimmed = trim((string) $data['tag']);
+        $partId = isset($data['part_id']) && $data['part_id'] !== null ? (int) $data['part_id'] : null;
+
+        if ($partId !== null && ! in_array($partId, $allowedIds, true)) {
+            throw ValidationException::withMessages([
+                'tag' => __('Tag tidak sesuai material item ini.'),
+            ]);
+        }
+
+        $fifoService = app(MaterialIssueFifoService::class);
+        $pool = $fifoService->candidatePoolForItem($workOrder, $item, $allowedIds);
+
+        $tagKey = mb_strtolower($tagTrimmed);
+        $matched = $pool->filter(fn (array $entry): bool => $entry['tag_key'] === $tagKey
+            && ($partId === null || $entry['part_id'] === $partId))->values();
+
+        if ($matched->isEmpty()) {
+            $fallback = PartStock::query()
+                ->with('receive:id,invoice_no')
+                ->whereRaw('LOWER(COALESCE(tag, \'\')) = ?', [$tagKey])
+                ->where('qty', '>', 0)
+                ->whereIn('part_id', $allowedIds)
+                ->when($partId !== null, fn ($q) => $q->where('part_id', $partId))
+                ->orderByRaw('received_at ASC NULLS LAST')
+                ->orderBy('id')
+                ->first();
+
+            if ($fallback === null) {
+                throw ValidationException::withMessages([
+                    'tag' => __('Tag tidak ditemukan atau tidak tersedia untuk item ini.'),
+                ]);
+            }
+
+            $stockId = (int) $fallback->id;
+            $resolvedPartId = (int) $fallback->part_id;
+            $resolvedTag = (string) $fallback->tag;
+            $requestedInvoice = MaterialIssueFifoService::normalizeInvoiceDisplay($fallback->receive?->invoice_no);
+        } else {
+            $firstMatch = $matched->first();
+            $stockId = (int) $firstMatch['part_stock_id'];
+            $resolvedPartId = (int) $firstMatch['part_id'];
+            $resolvedTag = (string) $firstMatch['tag'];
+            $requestedInvoice = $firstMatch['invoice'];
+        }
+
+        $requestedKey = MaterialIssueFifoOverride::invoiceKey($requestedInvoice);
+        $earliest = $pool->first();
+        $suggestedInvoice = $earliest !== null ? $earliest['invoice'] : null;
+
+        if ($earliest !== null && $earliest['invoice_key'] === $requestedKey) {
+            return response()->json([
+                'ok' => true,
+                'already_allowed' => true,
+                'message' => __('Invoice tag ini sudah sesuai rekomendasi FIFO.'),
+            ]);
+        }
+
+        $reason = isset($data['reason']) && trim((string) $data['reason']) !== '' ? trim((string) $data['reason']) : null;
+        $operatorName = isset($data['operator_name']) && trim((string) $data['operator_name']) !== ''
+            ? trim((string) $data['operator_name'])
+            : null;
+        $actorId = $request->user()?->id;
+
+        [$override, $state] = DB::transaction(function () use (
+            $workOrder,
+            $item,
+            $resolvedPartId,
+            $stockId,
+            $resolvedTag,
+            $requestedInvoice,
+            $requestedKey,
+            $suggestedInvoice,
+            $reason,
+            $operatorName,
+            $actorId
+        ): array {
+            $existing = MaterialIssueFifoOverride::query()
+                ->where('work_order_item_id', $item->id)
+                ->where('requested_invoice_key', $requestedKey)
+                ->whereIn('status', [MaterialIssueFifoOverride::STATUS_APPROVED, MaterialIssueFifoOverride::STATUS_PENDING])
+                ->lockForUpdate()
+                ->orderByDesc('id')
+                ->first();
+
+            if ($existing !== null) {
+                if ($existing->status === MaterialIssueFifoOverride::STATUS_PENDING && $reason !== null && $existing->reason === null) {
+                    $existing->update(['reason' => $reason]);
+                }
+
+                return [$existing->fresh(), $existing->status];
+            }
+
+            $created = MaterialIssueFifoOverride::create([
+                'work_order_id' => $workOrder->id,
+                'work_order_item_id' => $item->id,
+                'part_id' => $resolvedPartId,
+                'part_stock_id' => $stockId,
+                'requested_tag' => $resolvedTag,
+                'requested_invoice' => $requestedInvoice,
+                'requested_invoice_key' => $requestedKey,
+                'suggested_invoice' => $suggestedInvoice,
+                'status' => MaterialIssueFifoOverride::STATUS_PENDING,
+                'reason' => $reason,
+                'requested_by' => $actorId,
+                'requested_operator_name' => $operatorName,
+                'requested_at' => now(),
+            ]);
+
+            MaterialIssueFifoOverrideUpdated::dispatch(
+                app(MaterialIssueFifoService::class)->serializeOverride($created),
+            );
+
+            return [$created, 'created'];
+        });
+
+        $serialized = $fifoService->serializeOverride($override);
+
+        if ($state === MaterialIssueFifoOverride::STATUS_APPROVED) {
+            return response()->json([
+                'ok' => true,
+                'already_approved' => true,
+                'message' => __('Penggunaan invoice ini sudah disetujui di web.'),
+                'data' => $serialized,
+            ]);
+        }
+
+        if ($state === MaterialIssueFifoOverride::STATUS_PENDING) {
+            return response()->json([
+                'ok' => true,
+                'already_pending' => true,
+                'message' => __('Pengajuan sudah dikirim dan menunggu approval di web.'),
+                'data' => $serialized,
+            ]);
+        }
+
+        return response()->json([
+            'ok' => true,
+            'message' => __('Pengajuan Propose Pakai terkirim. Menunggu approval di web.'),
+            'data' => $serialized,
+        ], 201);
     }
 }

@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\MaterialIssueFifoOverride;
 use App\Models\Part;
 use App\Models\PartSubstitute;
 use App\Models\WorkOrder;
@@ -95,6 +96,9 @@ class ReleaseContextService
             ->get()
             ->groupBy('work_order_item_id');
 
+        $fifoService = app(MaterialIssueFifoService::class);
+        $overridesByItem = $fifoService->overridesByItemIds($leafItems->pluck('id')->all());
+
         $rows = [];
         foreach ($leafItems as $it) {
             $allowedIds = $allowedByItem[$it->id];
@@ -170,6 +174,24 @@ class ReleaseContextService
             $issuedTotal = round((float) $issuedForItem->sum('issued_qty'), 4);
             $net = $this->bundleService->netRequirement($it, $workOrder);
 
+            $fifoSort = static fn (array $t): array => [
+                empty($t['received_at']) ? 1 : 0,
+                $t['received_at'] ?? '',
+                empty($t['invoice_date']) ? 1 : 0,
+                $t['invoice_date'] ?? '',
+                (int) ($t['part_stock_id'] ?? 0),
+            ];
+            $sortedMaterialTags = $materials->flatMap(fn (array $m) => $m['tags'])->sortBy($fifoSort)->values();
+            $firstSuggestedTag = $sortedMaterialTags->first() ?? $recommended->sortBy($fifoSort)->first();
+            $suggestedInvoice = $firstSuggestedTag !== null
+                ? MaterialIssueFifoService::normalizeInvoiceDisplay($firstSuggestedTag['invoice'] ?? null)
+                : null;
+            $overrideInfo = $overridesByItem[$it->id] ?? [
+                'approved_invoices' => [],
+                'approved_invoice_keys' => [],
+                'overrides' => [],
+            ];
+
             $rows[] = [
                 'work_order_item_id' => $it->id,
                 'sequence' => $it->sequence,
@@ -198,6 +220,13 @@ class ReleaseContextService
                 'materials' => $materials->all(),
                 'allowed_parts' => $allowed,
                 'recommended_tags' => $recommended,
+                'suggested_invoice' => $suggestedInvoice,
+                'suggested_invoice_key' => $firstSuggestedTag !== null
+                    ? MaterialIssueFifoOverride::invoiceKey($suggestedInvoice)
+                    : null,
+                'approved_invoices' => $overrideInfo['approved_invoices'],
+                'approved_invoice_keys' => $overrideInfo['approved_invoice_keys'],
+                'fifo_overrides' => $overrideInfo['overrides'],
             ];
         }
 

@@ -578,6 +578,34 @@ export interface MaterialIssuePostedEvent {
     qty_by_uom: Record<string, number>;
 }
 
+export interface MaterialIssueFifoOverride {
+    id: number;
+    work_order_id: number;
+    work_order_item_id: number;
+    wo_no: string | null;
+    fg_part_number: string | null;
+    fg_part_name: string | null;
+    fg_model: string | null;
+    part_id: number | null;
+    part_number: string | null;
+    part_name: string | null;
+    model: string | null;
+    requested_tag: string;
+    requested_invoice: string | null;
+    requested_invoice_key: string;
+    suggested_invoice: string | null;
+    status: 'pending' | 'approved' | 'rejected';
+    reason: string | null;
+    requested_by: number | null;
+    requester_name: string | null;
+    requested_operator_name: string | null;
+    requested_at: string | null;
+    decided_by: number | null;
+    decider_name: string | null;
+    decided_at: string | null;
+    decision_notes: string | null;
+}
+
 export interface WorkOrder {
     id: number;
     wo_no: string;

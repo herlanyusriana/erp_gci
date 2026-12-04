@@ -8,5 +8,5 @@ Broadcast::channel('App.Models.User.{id}', function ($user, $id) {
 });
 
 Broadcast::channel('issue-out-monitoring', function (User $user): bool {
-    return $user->hasPermission('stock.issue');
+    return $user->hasAnyPermission(['stock.issue', 'stock.issue_approve']);
 });

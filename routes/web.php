@@ -69,6 +69,14 @@ Route::middleware(['auth'])->group(function () {
 
     // Outgoing — pengeluaran material ke produksi
     Route::get('material-issues', [MaterialIssueController::class, 'index'])->name('material-issues.index');
+    Route::post('material-issues/fifo-overrides/{override}/approve', [MaterialIssueController::class, 'approveOverride'])
+        ->whereNumber('override')
+        ->middleware('permission:stock.issue_approve')
+        ->name('material-issues.fifo-overrides.approve');
+    Route::post('material-issues/fifo-overrides/{override}/reject', [MaterialIssueController::class, 'rejectOverride'])
+        ->whereNumber('override')
+        ->middleware('permission:stock.issue_approve')
+        ->name('material-issues.fifo-overrides.reject');
     Route::get('material-issues/work-order/{workOrder}', [MaterialIssueController::class, 'detail'])->whereNumber('workOrder')->name('material-issues.detail');
     Route::get('material-issues/work-order/{workOrder}/row', [MaterialIssueController::class, 'row'])->whereNumber('workOrder')->name('material-issues.row');
     Route::get('material-issues/{materialIssue}', [MaterialIssueController::class, 'show'])->whereNumber('materialIssue')->name('material-issues.show');

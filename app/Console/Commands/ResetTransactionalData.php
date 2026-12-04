@@ -48,6 +48,7 @@ class ResetTransactionalData extends Command
         'picking_list_items',
         'picking_lists',
         // Issue material
+        'material_issue_fifo_overrides',
         'material_issue_items',
         'material_issues',
         // Produksi

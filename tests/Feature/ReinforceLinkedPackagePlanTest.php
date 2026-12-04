@@ -2,15 +2,27 @@
 
 namespace Tests\Feature;
 
+use App\Models\Customer;
+use App\Models\Delivery;
+use App\Models\DeliveryScan;
 use App\Models\Machine;
 use App\Models\MachineCycleTime;
+use App\Models\MaterialIssueItem;
 use App\Models\Part;
 use App\Models\PartStock;
+use App\Models\ProductionMaterialReceipt;
 use App\Models\ProductionPlan;
 use App\Models\ProductionPlanItem;
 use App\Models\ProductionPlanMachineDay;
 use App\Models\User;
 use App\Models\WorkOrder;
+use App\Models\WorkOrderMaterialBooking;
+use App\Services\MaterialIssueBundleService;
+use App\Services\ProductionReceiptService;
+use App\Services\ProductionResultService;
+use App\Services\ReceiveMaterialService;
+use App\Services\WipInventoryService;
+use App\Services\WoService;
 use App\Support\ReinforceSharedBlankSetup;
 use Illuminate\Foundation\Http\Middleware\ValidateCsrfToken;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
@@ -458,5 +470,302 @@ class ReinforceLinkedPackagePlanTest extends TestCase
         $this->assertNotSoftDeleted('work_orders', ['id' => $pkg['blank']->id]);
         $this->assertNotSoftDeleted('work_orders', ['id' => $pkg['left']->id]);
         $this->assertNotSoftDeleted('work_orders', ['id' => $pkg['right']->id]);
+    }
+
+    public function test_purge_reinforce_all_reverses_in_progress_fg_and_wip_and_returns_materials_to_machines_and_warehouse(): void
+    {
+        $this->clearOmegaWipStocks();
+
+        $rmParts = [
+            'coil' => Part::where('part_number', 'KHRGIRE12S')->firstOrFail(),
+            'nut6' => Part::where('part_number', 'IJM1')->firstOrFail(),
+            'nut8' => Part::where('part_number', 'SH2S')->firstOrFail(),
+            'opp48' => Part::where('part_number', 'SH24S')->firstOrFail(),
+            'box' => Part::where('part_number', 'SH58S')->firstOrFail(),
+        ];
+
+        $clearPartIds = collect($rmParts)->pluck('id')->push(
+            Part::where('part_number', 'AHF73269903')->value('id'),
+            Part::where('part_number', 'AHF73269912')->value('id'),
+        )->filter()->all();
+        PartStock::whereIn('part_id', $clearPartIds)->delete();
+
+        $coilStock = PartStock::create([
+            'part_id' => $rmParts['coil']->id,
+            'tag' => 'TAG-RM-COIL-'.uniqid(),
+            'qty' => 500,
+            'qty_unit' => 'KGM',
+            'received_at' => now()->subDays(2),
+        ]);
+        $nut6Stock = PartStock::create([
+            'part_id' => $rmParts['nut6']->id,
+            'tag' => 'TAG-RM-NUT6-'.uniqid(),
+            'qty' => 500,
+            'qty_unit' => 'PCS',
+            'received_at' => now()->subDays(2),
+        ]);
+        $nut8Stock = PartStock::create([
+            'part_id' => $rmParts['nut8']->id,
+            'tag' => 'TAG-RM-NUT8-'.uniqid(),
+            'qty' => 500,
+            'qty_unit' => 'PCS',
+            'received_at' => now()->subDays(2),
+        ]);
+        $oppStock = PartStock::create([
+            'part_id' => $rmParts['opp48']->id,
+            'tag' => 'TAG-RM-OPP-'.uniqid(),
+            'qty' => 10,
+            'qty_unit' => 'ROLL',
+            'received_at' => now()->subDays(2),
+        ]);
+        $boxStock = PartStock::create([
+            'part_id' => $rmParts['box']->id,
+            'tag' => 'TAG-RM-BOX-'.uniqid(),
+            'qty' => 500,
+            'qty_unit' => 'PCS',
+            'received_at' => now()->subDays(2),
+        ]);
+
+        $parts = $this->omegaParts();
+        $pkg = $this->createOmegaPackage(100, '2026-12-04');
+
+        $woService = app(WoService::class);
+        $receiptService = app(ProductionReceiptService::class);
+        $resultService = app(ProductionResultService::class);
+        $stockService = app(ReceiveMaterialService::class);
+        $wipInventory = app(WipInventoryService::class);
+        $bundleService = app(MaterialIssueBundleService::class);
+
+        $tplKukil = Machine::where('machine_name', 'TPL KUKIL')->firstOrFail();
+        $spot4 = Machine::where('machine_name', 'SPOT WELDING 4 -  40 KVA')->firstOrFail();
+        $spot3 = Machine::where('machine_name', 'SPOT WELDING 3 -  40 KVA')->firstOrFail();
+        $assyRf = Machine::where('machine_name', 'ASSEMBLING RF')->firstOrFail();
+        $actorId = (int) auth()->id();
+
+        // 1) Release & receive Coil on Blank -> TPL KUKIL
+        $blankCoilItem = $pkg['blank']->items()->whereHas('childPart', fn ($q) => $q->where('part_number', 'RFKG1291C'))->firstOrFail();
+        [, , $blankIssue] = $woService->releaseWithScans($pkg['blank'], [
+            [
+                'work_order_item_id' => $blankCoilItem->id,
+                'scans' => [['tag' => $coilStock->tag, 'part_id' => $rmParts['coil']->id, 'qty' => 29.9]],
+            ],
+        ], ['issue_date' => '2026-12-04'], $actorId);
+        $coilIssueItem = MaterialIssueItem::where('material_issue_id', $blankIssue->id)->firstOrFail();
+        $coilReceipt = $receiptService->confirm($coilStock->tag, $tplKukil->id, $actorId, null, $coilIssueItem->id);
+
+        // 2) Report WIP4 on Blank (TPL KUKIL), then handover WIP4 -> Right (SPOT WELDING 4), then report WIP5, WIP6, FG.
+        $resTpl = $resultService->report($pkg['blank'], $parts['wip4_right']->id, [
+            'qty_good' => 50,
+            'qty_reject' => 0,
+            'machine_id' => $tplKukil->id,
+            'result_date' => '2026-12-04',
+        ], $actorId);
+        $wip4RightStock = PartStock::findOrFail($resTpl->output_part_stock_id);
+
+        // Release & receive Right materials (WIP4 at Spot 4, Nut6 at Spot 4, OPP48 & Box at ASSEMBLING RF)
+        $rightWip4Item = $pkg['right']->items()->where('child_part_id', $parts['wip4_right']->id)->firstOrFail();
+        $rightNutItem = $pkg['right']->items()->whereHas('childPart', fn ($q) => $q->where('part_number', 'NWPCM6'))->firstOrFail();
+        $rightOppItem = $pkg['right']->items()->whereHas('childPart', fn ($q) => $q->where('part_number', 'OPTRL48'))->firstOrFail();
+        $rightBoxItem = $pkg['right']->items()->whereHas('childPart', fn ($q) => $q->where('part_number', 'FPBPC770275'))->firstOrFail();
+        [, , $rightIssue] = $woService->releaseWithScans($pkg['right'], [
+            [
+                'work_order_item_id' => $rightWip4Item->id,
+                'scans' => [['tag' => $wip4RightStock->tag, 'part_id' => $parts['wip4_right']->id, 'qty' => 50]],
+            ],
+            [
+                'work_order_item_id' => $rightNutItem->id,
+                'scans' => [['tag' => $nut6Stock->tag, 'part_id' => $rmParts['nut6']->id, 'qty' => 100]],
+            ],
+            [
+                'work_order_item_id' => $rightOppItem->id,
+                'scans' => [['tag' => $oppStock->tag, 'part_id' => $rmParts['opp48']->id, 'qty' => 1]],
+            ],
+            [
+                'work_order_item_id' => $rightBoxItem->id,
+                'scans' => [['tag' => $boxStock->tag, 'part_id' => $rmParts['box']->id, 'qty' => 100]],
+            ],
+        ], ['issue_date' => '2026-12-04'], $actorId);
+
+        $rightIssueItems = MaterialIssueItem::where('material_issue_id', $rightIssue->id)->get()->keyBy('work_order_item_id');
+        $wip4Receipt = $receiptService->confirm($wip4RightStock->tag, $spot4->id, $actorId, null, $rightIssueItems[$rightWip4Item->id]->id);
+        $nut6Receipt = $receiptService->confirm($nut6Stock->tag, $spot4->id, $actorId, null, $rightIssueItems[$rightNutItem->id]->id);
+        $oppReceipt = $receiptService->confirm($oppStock->tag, $assyRf->id, $actorId, null, $rightIssueItems[$rightOppItem->id]->id);
+        $boxReceipt = $receiptService->confirm($boxStock->tag, $assyRf->id, $actorId, null, $rightIssueItems[$rightBoxItem->id]->id);
+
+        // 3) Release Left with Nut8 in warehouse (NOT yet received at machine -> must return to warehouse)
+        $leftNutItem = $pkg['left']->items()->whereHas('childPart', fn ($q) => $q->where('part_number', 'NWPCM8'))->firstOrFail();
+        [, , $leftIssue] = $woService->releaseWithScans($pkg['left'], [
+            [
+                'work_order_item_id' => $leftNutItem->id,
+                'scans' => [['tag' => $nut8Stock->tag, 'part_id' => $rmParts['nut8']->id, 'qty' => 100]],
+            ],
+        ], ['issue_date' => '2026-12-04'], $actorId);
+
+        // 4) Produce WIP5 (Spot 4), WIP6 (Spot 3), FG (ASSEMBLING RF)
+        $resWip5 = $resultService->report($pkg['right'], $parts['wip5_right']->id, [
+            'qty_good' => 30,
+            'qty_reject' => 0,
+            'machine_id' => $spot4->id,
+            'result_date' => '2026-12-04',
+        ], $actorId);
+        $resWip6 = $resultService->report($pkg['right'], $parts['wip6_right']->id, [
+            'qty_good' => 20,
+            'qty_reject' => 0,
+            'machine_id' => $spot3->id,
+            'result_date' => '2026-12-04',
+        ], $actorId);
+        $resFg = $resultService->report($pkg['right'], $parts['right']->id, [
+            'qty_good' => 20,
+            'qty_reject' => 0,
+            'machine_id' => $assyRf->id,
+            'result_date' => '2026-12-04',
+        ], $actorId);
+
+        $this->assertGreaterThan(0, (float) $coilReceipt->fresh()->qty_consumed);
+        $this->assertSame(30.0, (float) $wip4Receipt->fresh()->qty_consumed);
+        $this->assertSame(30.0, (float) $nut6Receipt->fresh()->qty_consumed);
+        $this->assertSame(20.0, (float) PartStock::whereKey($resFg->output_part_stock_id)->value('qty'));
+
+        // Dry-run must leave everything intact.
+        $this->artisan('erp:purge-reinforce-wos --all')->assertExitCode(0);
+        $this->assertNotSoftDeleted('work_orders', ['id' => $pkg['blank']->id]);
+        $this->assertNotSoftDeleted('production_results', ['id' => $resFg->id]);
+
+        // Execute --all --force: reverses FG/WIP, removes transferred WIP4 receipt, returns RM to machine receipts, releases warehouse booking.
+        $this->artisan('erp:purge-reinforce-wos --all --force')->assertExitCode(0);
+
+        $this->assertSoftDeleted('work_orders', ['id' => $pkg['blank']->id]);
+        $this->assertSoftDeleted('work_orders', ['id' => $pkg['left']->id]);
+        $this->assertSoftDeleted('work_orders', ['id' => $pkg['right']->id]);
+        $this->assertSame('cancelled', WorkOrder::withTrashed()->findOrFail($pkg['blank']->id)->status);
+        $this->assertSame('cancelled', WorkOrder::withTrashed()->findOrFail($pkg['left']->id)->status);
+        $this->assertSame('cancelled', WorkOrder::withTrashed()->findOrFail($pkg['right']->id)->status);
+        $this->assertNull(ProductionMaterialReceipt::find($wip4Receipt->id));
+
+        // FG & WIP results and stocks are removed cleanly.
+        $this->assertSoftDeleted('production_results', ['id' => $resFg->id]);
+        $this->assertSoftDeleted('production_results', ['id' => $resWip6->id]);
+        $this->assertSoftDeleted('production_results', ['id' => $resWip5->id]);
+        $this->assertSoftDeleted('production_results', ['id' => $resTpl->id]);
+        $this->assertSame(0.0, (float) PartStock::whereIn('part_id', [
+            $parts['right']->id,
+            $parts['wip4_right']->id,
+            $parts['wip4_left']->id,
+            $parts['wip5_right']->id,
+            $parts['wip6_right']->id,
+        ])->sum('qty'));
+
+        // Consumed RM is restored back to machine receipts (qty_consumed = 0, still transferred at machines).
+        $this->assertSame(0.0, (float) $coilReceipt->fresh()->qty_consumed);
+        $this->assertSame(0.0, (float) $nut6Receipt->fresh()->qty_consumed);
+        $this->assertSame(0.0, (float) $oppReceipt->fresh()->qty_consumed);
+        $this->assertSame(0.0, (float) $boxReceipt->fresh()->qty_consumed);
+        $this->assertSame(29.9, $wipInventory->endingStock($tplKukil->id, $rmParts['coil']->id, '2026-12-04'));
+        $this->assertSame(100.0, $wipInventory->endingStock($spot4->id, $rmParts['nut6']->id, '2026-12-04'));
+
+        // Unreceived Nut8 booking returns to warehouse and issue doc is cancelled.
+        $this->assertSame('cancelled', $leftIssue->fresh()->status);
+        $this->assertSame(0, WorkOrderMaterialBooking::where('work_order_id', $pkg['left']->id)->where('status', 'booked')->count());
+        $this->assertSame(500.0, $stockService->availableFifo($rmParts['nut8']->id, 'PCS'));
+
+        // Brand-new Reinforce 3-WO package sees the returned coil at TPL KUKIL and consumes directly from it.
+        $pkg2 = $this->createOmegaPackage(50, '2026-12-04');
+        $newBlankCoilItem = $pkg2['blank']->items()->whereHas('childPart', fn ($q) => $q->where('part_number', 'RFKG1291C'))->firstOrFail();
+        $net = $bundleService->netRequirement($newBlankCoilItem, $pkg2['blank']);
+        $this->assertSame(29.9, (float) $net['shared_machine_stock']);
+        $this->assertSame(0.0, (float) $net['net_requirement']);
+
+        $woService->releaseWithScans($pkg2['blank'], [], ['issue_date' => '2026-12-04'], $actorId);
+        $resultService->report($pkg2['blank'], $parts['wip4_right']->id, [
+            'qty_good' => 50,
+            'qty_reject' => 0,
+            'machine_id' => $tplKukil->id,
+            'result_date' => '2026-12-04',
+        ], $actorId);
+
+        $this->assertEqualsWithDelta(14.95, (float) $coilReceipt->fresh()->qty_consumed, 1e-4);
+    }
+
+    public function test_purge_reinforce_skips_wo_whose_fg_was_scanned_for_delivery(): void
+    {
+        $this->clearOmegaWipStocks();
+
+        $coil = Part::where('part_number', 'KHRGIRE12S')->firstOrFail();
+        $nut6 = Part::where('part_number', 'IJM1')->firstOrFail();
+        $opp48 = Part::where('part_number', 'SH24S')->firstOrFail();
+        $box = Part::where('part_number', 'SH58S')->firstOrFail();
+        PartStock::whereIn('part_id', [$coil->id, $nut6->id, $opp48->id, $box->id])->delete();
+
+        $coilStock = PartStock::create(['part_id' => $coil->id, 'tag' => 'DELIV-COIL-'.uniqid(), 'qty' => 200, 'qty_unit' => 'KGM', 'received_at' => now()]);
+        $nut6Stock = PartStock::create(['part_id' => $nut6->id, 'tag' => 'DELIV-NUT6-'.uniqid(), 'qty' => 200, 'qty_unit' => 'PCS', 'received_at' => now()]);
+        $oppStock = PartStock::create(['part_id' => $opp48->id, 'tag' => 'DELIV-OPP-'.uniqid(), 'qty' => 5, 'qty_unit' => 'ROLL', 'received_at' => now()]);
+        $boxStock = PartStock::create(['part_id' => $box->id, 'tag' => 'DELIV-BOX-'.uniqid(), 'qty' => 200, 'qty_unit' => 'PCS', 'received_at' => now()]);
+
+        $parts = $this->omegaParts();
+        $pkg = $this->createOmegaPackage(20, '2026-12-04');
+
+        $woService = app(WoService::class);
+        $receiptService = app(ProductionReceiptService::class);
+        $resultService = app(ProductionResultService::class);
+
+        $tplKukil = Machine::where('machine_name', 'TPL KUKIL')->firstOrFail();
+        $spot4 = Machine::where('machine_name', 'SPOT WELDING 4 -  40 KVA')->firstOrFail();
+        $spot3 = Machine::where('machine_name', 'SPOT WELDING 3 -  40 KVA')->firstOrFail();
+        $assyRf = Machine::where('machine_name', 'ASSEMBLING RF')->firstOrFail();
+        $actorId = (int) auth()->id();
+
+        $blankCoilItem = $pkg['blank']->items()->whereHas('childPart', fn ($q) => $q->where('part_number', 'RFKG1291C'))->firstOrFail();
+        [, , $blankIssue] = $woService->releaseWithScans($pkg['blank'], [
+            ['work_order_item_id' => $blankCoilItem->id, 'scans' => [['tag' => $coilStock->tag, 'part_id' => $coil->id, 'qty' => 5.98]]],
+        ], ['issue_date' => '2026-12-04'], $actorId);
+        $receiptService->confirm($coilStock->tag, $tplKukil->id, $actorId, null, MaterialIssueItem::where('material_issue_id', $blankIssue->id)->value('id'));
+
+        $resTpl = $resultService->report($pkg['blank'], $parts['wip4_right']->id, ['qty_good' => 20, 'qty_reject' => 0, 'machine_id' => $tplKukil->id, 'result_date' => '2026-12-04'], $actorId);
+        $wip4RightStock = PartStock::findOrFail($resTpl->output_part_stock_id);
+
+        $rightWip4Item = $pkg['right']->items()->where('child_part_id', $parts['wip4_right']->id)->firstOrFail();
+        $rightNutItem = $pkg['right']->items()->whereHas('childPart', fn ($q) => $q->where('part_number', 'NWPCM6'))->firstOrFail();
+        $rightOppItem = $pkg['right']->items()->whereHas('childPart', fn ($q) => $q->where('part_number', 'OPTRL48'))->firstOrFail();
+        $rightBoxItem = $pkg['right']->items()->whereHas('childPart', fn ($q) => $q->where('part_number', 'FPBPC770275'))->firstOrFail();
+        [, , $rightIssue] = $woService->releaseWithScans($pkg['right'], [
+            ['work_order_item_id' => $rightWip4Item->id, 'scans' => [['tag' => $wip4RightStock->tag, 'part_id' => $parts['wip4_right']->id, 'qty' => 20]]],
+            ['work_order_item_id' => $rightNutItem->id, 'scans' => [['tag' => $nut6Stock->tag, 'part_id' => $nut6->id, 'qty' => 20]]],
+            ['work_order_item_id' => $rightOppItem->id, 'scans' => [['tag' => $oppStock->tag, 'part_id' => $opp48->id, 'qty' => 0.1]]],
+            ['work_order_item_id' => $rightBoxItem->id, 'scans' => [['tag' => $boxStock->tag, 'part_id' => $box->id, 'qty' => 20]]],
+        ], ['issue_date' => '2026-12-04'], $actorId);
+        $rightItems = MaterialIssueItem::where('material_issue_id', $rightIssue->id)->get()->keyBy('work_order_item_id');
+        $receiptService->confirm($wip4RightStock->tag, $spot4->id, $actorId, null, $rightItems[$rightWip4Item->id]->id);
+        $receiptService->confirm($nut6Stock->tag, $spot4->id, $actorId, null, $rightItems[$rightNutItem->id]->id);
+        $receiptService->confirm($oppStock->tag, $assyRf->id, $actorId, null, $rightItems[$rightOppItem->id]->id);
+        $receiptService->confirm($boxStock->tag, $assyRf->id, $actorId, null, $rightItems[$rightBoxItem->id]->id);
+
+        $resultService->report($pkg['right'], $parts['wip5_right']->id, ['qty_good' => 20, 'qty_reject' => 0, 'machine_id' => $spot4->id, 'result_date' => '2026-12-04'], $actorId);
+        $resultService->report($pkg['right'], $parts['wip6_right']->id, ['qty_good' => 20, 'qty_reject' => 0, 'machine_id' => $spot3->id, 'result_date' => '2026-12-04'], $actorId);
+        $resFg = $resultService->report($pkg['right'], $parts['right']->id, ['qty_good' => 20, 'qty_reject' => 0, 'machine_id' => $assyRf->id, 'result_date' => '2026-12-04'], $actorId);
+
+        $customer = Customer::firstOrFail();
+        $delivery = Delivery::create([
+            'delivery_no' => 'DO-TEST-'.uniqid(),
+            'customer_id' => $customer->id,
+            'delivery_date' => '2026-12-04',
+            'status' => Delivery::STATUS_DRAFT,
+        ]);
+        DeliveryScan::create([
+            'delivery_id' => $delivery->id,
+            'scan_type' => DeliveryScan::TYPE_TAG,
+            'code' => 'FG-TAG-1',
+            'part_stock_id' => $resFg->output_part_stock_id,
+            'part_id' => $parts['right']->id,
+            'qty' => 20,
+            'scanned_at' => now(),
+        ]);
+
+        $this->artisan('erp:purge-reinforce-wos --all --force')->assertExitCode(0);
+
+        // Entire linked family is preserved when FG output has already been scanned into Delivery.
+        $this->assertNotSoftDeleted('work_orders', ['id' => $pkg['blank']->id]);
+        $this->assertNotSoftDeleted('work_orders', ['id' => $pkg['right']->id]);
+        $this->assertNotSoftDeleted('work_orders', ['id' => $pkg['left']->id]);
+        $this->assertNotSoftDeleted('production_results', ['id' => $resFg->id]);
     }
 }

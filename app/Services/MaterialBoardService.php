@@ -262,8 +262,11 @@ class MaterialBoardService
 
         $issued = DB::table('material_issue_items as mii')
             ->join('material_issues as mi', 'mi.id', '=', 'mii.material_issue_id')
+            ->join('work_orders as wo', 'wo.id', '=', 'mi.work_order_id')
             ->join('work_order_items as woi', 'woi.id', '=', 'mii.work_order_item_id')
             ->where('mi.status', 'posted')
+            ->whereNull('wo.deleted_at')
+            ->where('wo.status', '!=', 'cancelled')
             ->where(function ($q) use ($date, $boardDate, $scheduledWoIds) {
                 $q->where('mi.issue_date', $date);
                 if ($date === $boardDate) {

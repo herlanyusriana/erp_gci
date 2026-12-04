@@ -720,7 +720,10 @@ class ProductionResultService
         }
 
         $sharedCandidates = ProductionMaterialReceipt::query()
-            ->with(['workOrder:id,status', 'workOrderItem:id,qty_required,qty_consumed'])
+            ->with([
+                'workOrder' => fn ($q) => $q->withTrashed()->select('id', 'status', 'deleted_at'),
+                'workOrderItem:id,qty_required,qty_consumed',
+            ])
             ->where('work_order_id', '!=', $workOrder->id)
             ->where('transfer_status', 'transferred')
             ->whereIn('part_id', $allowedPartIds)
@@ -744,10 +747,11 @@ class ProductionResultService
                 $totalBalance = $totalBalance->plus(BigDecimal::of($r->getRawOriginal('qty'))->minus($r->getRawOriginal('qty_consumed')));
             }
 
-            $otherStatus = $first?->workOrder?->status;
+            $otherWo = $first?->workOrder;
+            $otherStatus = $otherWo?->status;
             $otherItem = $first?->workOrderItem;
 
-            if (in_array($otherStatus, ['completed', 'cancelled'], true) || $otherItem === null) {
+            if ($otherWo === null || $otherWo->trashed() || in_array($otherStatus, ['completed', 'cancelled'], true) || $otherItem === null) {
                 $groupSurplus[$key] = $totalBalance;
 
                 continue;

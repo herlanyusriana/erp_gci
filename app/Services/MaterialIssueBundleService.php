@@ -265,7 +265,7 @@ class MaterialIssueBundleService
 
         $receipts = ProductionMaterialReceipt::query()
             ->with([
-                'workOrder:id,wo_no,status',
+                'workOrder' => fn ($q) => $q->withTrashed()->select('id', 'wo_no', 'status', 'deleted_at'),
                 'workOrderItem:id,qty_required,qty_consumed',
                 'materialIssueItem:id,packing_nos',
             ])
@@ -305,10 +305,12 @@ class MaterialIssueBundleService
             }
             $key = $receipt->work_order_id.'|'.($receipt->work_order_item_id ?? 0);
             if (! isset($supplyByKey[$key])) {
+                $receiptWo = $receipt->workOrder;
                 $supplyByKey[$key] = [
                     'balance' => 0.0,
-                    'status' => $receipt->workOrder?->status,
-                    'wo_no' => $receipt->workOrder?->wo_no,
+                    'status' => $receiptWo?->status,
+                    'trashed' => $receiptWo === null || $receiptWo->trashed(),
+                    'wo_no' => $receiptWo?->wo_no,
                     'item' => $receipt->workOrderItem,
                     'same_machine' => false,
                     'packings' => [],
@@ -363,7 +365,7 @@ class MaterialIssueBundleService
             $otherStatus = $entry['status'];
             $otherItem = $entry['item'];
 
-            if (in_array($otherStatus, ['completed', 'cancelled'], true) || $otherItem === null) {
+            if (($entry['trashed'] ?? false) || in_array($otherStatus, ['completed', 'cancelled'], true) || $otherItem === null) {
                 $groupSurplus = $balance;
             } else {
                 $otherRemainingNeed = max(0.0, (float) $otherItem->qty_required - (float) $otherItem->qty_consumed);

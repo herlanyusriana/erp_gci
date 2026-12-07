@@ -789,3 +789,282 @@ export interface AvailWorkOrderSummary {
     planned_machines_count: number;
     total_machines_count: number;
 }
+
+export type ForkliftPowerType = 'electric' | 'diesel' | 'lpg';
+export type ForkliftOwnership = 'owned' | 'rented';
+export type ForkliftStatus = 'available' | 'in_use' | 'charging' | 'maintenance' | 'inactive';
+export type ForkliftSioStatus = 'valid' | 'expiring_h30' | 'expiring_h7' | 'expired';
+
+export interface Forklift {
+    id: number;
+    code: string;
+    name: string;
+    serial_number: string | null;
+    power_type: ForkliftPowerType;
+    capacity_ton: number;
+    ownership: ForkliftOwnership;
+    vendor_name: string | null;
+    rental_end_date: string | null;
+    current_hour_meter: number;
+    status: ForkliftStatus;
+    notes: string | null;
+    open_maintenance_logs_count?: number;
+    active_usage_log?: {
+        id: number;
+        usage_no: string;
+        operator?: {
+            id: number;
+            user?: { id: number; name: string } | null;
+        } | null;
+    } | null;
+}
+
+export interface ForkliftOperator {
+    id: number;
+    user_id: number;
+    sio_number: string;
+    sio_class: string;
+    max_capacity_ton: number;
+    sio_issued_date: string | null;
+    sio_expired_date: string;
+    phone: string | null;
+    is_active: boolean;
+    notes: string | null;
+    days_to_expiry?: number;
+    sio_status?: ForkliftSioStatus;
+    user?: {
+        id: number;
+        name: string;
+        email: string;
+        is_active: boolean;
+        apk_only?: boolean;
+    } | null;
+    active_usage_log?: {
+        id: number;
+        usage_no: string;
+        forklift?: { id: number; code: string; name: string } | null;
+    } | null;
+}
+
+export interface ForkliftChecklistItem {
+    id: number;
+    code: string;
+    label_id: string;
+    label_en: string;
+    label_ko: string;
+    power_type: 'all' | ForkliftPowerType;
+    severity: 'critical' | 'minor';
+    sort_order: number;
+    is_active: boolean;
+}
+
+export interface ForkliftInspectionResult {
+    id: number;
+    inspection_id: number;
+    checklist_item_id: number;
+    severity_snapshot: 'critical' | 'minor';
+    status: 'ok' | 'ng';
+    notes: string | null;
+    photo_path: string | null;
+    checklist_item?: Pick<ForkliftChecklistItem, 'id' | 'code' | 'label_id' | 'label_en' | 'label_ko' | 'severity'> | null;
+}
+
+export interface ForkliftInspection {
+    id: number;
+    forklift_id: number;
+    operator_id: number;
+    shift: string;
+    work_date: string;
+    overall_result: 'passed' | 'passed_with_warning' | 'failed';
+    critical_ng_count: number;
+    minor_ng_count: number;
+    inspected_at: string;
+    forklift?: Pick<Forklift, 'id' | 'code' | 'name' | 'power_type' | 'capacity_ton'> | null;
+    operator?: {
+        id: number;
+        sio_number: string;
+        user?: { id: number; name: string } | null;
+    } | null;
+    results?: ForkliftInspectionResult[];
+}
+
+export interface ForkliftUsageLog {
+    id: number;
+    usage_no: string;
+    forklift_id: number;
+    operator_id: number;
+    inspection_id: number;
+    work_date: string;
+    shift: string;
+    shift_end_at: string;
+    activity_type: 'incoming_unloading' | 'production_supply' | 'delivery_loading' | 'warehouse_transfer' | 'other';
+    status: 'active' | 'completed' | 'force_closed' | 'aborted_breakdown';
+    checked_in_at: string;
+    checked_out_at: string | null;
+    duration_minutes: number | null;
+    hour_meter_start: number;
+    hour_meter_end: number | null;
+    hm_delta: number | null;
+    hm_unverified: boolean;
+    battery_pct_start: number | null;
+    battery_pct_end: number | null;
+    fuel_level_start: string | null;
+    fuel_level_end: string | null;
+    start_photo_path: string | null;
+    end_photo_path: string | null;
+    start_notes: string | null;
+    end_notes: string | null;
+    close_reason: string | null;
+    forklift?: Pick<Forklift, 'id' | 'code' | 'name' | 'power_type' | 'capacity_ton'> | null;
+    operator?: {
+        id: number;
+        user_id?: number;
+        sio_number: string;
+        sio_class?: string;
+        user?: { id: number; name: string; email?: string } | null;
+    } | null;
+    inspection?: Pick<ForkliftInspection, 'id' | 'overall_result' | 'critical_ng_count' | 'minor_ng_count' | 'inspected_at'> | null;
+    closed_by?: { id: number; name: string } | null;
+}
+
+export interface ForkliftMaintenanceLog {
+    id: number;
+    ticket_no: string;
+    forklift_id: number;
+    reported_by_operator_id: number | null;
+    reported_by_user_id: number;
+    inspection_id: number | null;
+    usage_log_id: number | null;
+    source: 'p2h' | 'breakdown' | 'manual_web' | 'charging';
+    severity: 'critical' | 'minor';
+    status: 'open' | 'in_progress' | 'resolved';
+    description: string;
+    photo_paths: string[] | null;
+    hour_meter_at_report: number | null;
+    reported_at: string;
+    resolved_at: string | null;
+    resolution_notes: string | null;
+    resolution_photo_path: string | null;
+    forklift?: Pick<Forklift, 'id' | 'code' | 'name' | 'power_type' | 'capacity_ton' | 'status'> | null;
+    reported_by_user?: { id: number; name: string } | null;
+    reported_by_operator?: { id: number; sio_number: string; user?: { id: number; name: string } | null } | null;
+    resolved_by?: { id: number; name: string } | null;
+    usage_log?: { id: number; usage_no: string } | null;
+}
+
+export interface ForkliftLiveSummary {
+    fleet: {
+        total: number;
+        available: number;
+        in_use: number;
+        charging: number;
+        maintenance: number;
+        inactive: number;
+        overdue_sessions: number;
+    };
+    charging?: {
+        active: number;
+        she_warnings_month: number;
+    };
+    sio_alerts: {
+        expired: number;
+        expiring_h7: number;
+        expiring_h30: number;
+        items: Array<{
+            id: number;
+            name: string;
+            sio_number: string;
+            sio_class: string;
+            sio_expired_date: string | null;
+            days_to_expiry: number;
+            sio_status: ForkliftSioStatus;
+        }>;
+    };
+    maintenance: {
+        open_critical: number;
+        open_minor: number;
+        in_progress: number;
+    };
+    rental_alerts: Array<{
+        id: number;
+        code: string;
+        name: string;
+        vendor_name: string | null;
+        rental_end_date: string | null;
+        days_remaining: number;
+    }>;
+}
+
+export interface ForkliftLiveUnit {
+    id: number;
+    code: string;
+    name: string;
+    power_type: ForkliftPowerType;
+    capacity_ton: number;
+    ownership: ForkliftOwnership;
+    current_hour_meter: number;
+    status: ForkliftStatus;
+    active_session: {
+        id: number;
+        usage_no: string;
+        operator_name: string;
+        sio_number: string | null;
+        activity_type: string;
+        shift: string;
+        checked_in_at: string;
+        shift_end_at: string;
+        hour_meter_start: number;
+        battery_pct_start: number | null;
+        fuel_level_start: string | null;
+        is_overdue: boolean;
+        inspection_result: string | null;
+    } | null;
+    active_charging: {
+        id: number;
+        charging_no: string;
+        charging_area: string;
+        shift: string;
+        started_at: string;
+        initial_battery_pct: number;
+        started_by_name: string;
+        has_she_warning: boolean;
+    } | null;
+    open_ticket: {
+        id: number;
+        ticket_no: string;
+        severity: 'critical' | 'minor';
+        status: 'open' | 'in_progress' | 'resolved';
+        description: string;
+    } | null;
+}
+
+export interface ForkliftBatteryCharging {
+    id: number;
+    charging_no: string;
+    forklift_id: number;
+    work_date: string;
+    shift: string;
+    charging_area: string;
+    started_at: string;
+    ended_at: string | null;
+    duration_minutes: number | null;
+    initial_battery_pct: number;
+    final_battery_pct: number | null;
+    final_status: 'full' | 'cukup' | null;
+    socket_cable_status: 'ok' | 'ng';
+    battery_water_status: 'ok' | 'tambah';
+    area_cleanliness_status: 'ok' | 'ng';
+    status: 'charging' | 'completed' | 'force_finished' | 'blocked_socket_ng';
+    has_she_warning: boolean;
+    socket_photo_path: string | null;
+    notes: string | null;
+    end_notes: string | null;
+    close_reason: string | null;
+    maintenance_log_id: number | null;
+    forklift?: Pick<Forklift, 'id' | 'code' | 'name' | 'power_type' | 'capacity_ton' | 'status'> | null;
+    started_by_user?: { id: number; name: string } | null;
+    started_by_operator?: { id: number; user?: { id: number; name: string } | null } | null;
+    finished_by_user?: { id: number; name: string } | null;
+    finished_by_operator?: { id: number; user?: { id: number; name: string } | null } | null;
+    maintenance_log?: { id: number; ticket_no: string; status: string; severity: string } | null;
+}

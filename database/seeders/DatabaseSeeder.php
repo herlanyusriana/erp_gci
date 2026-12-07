@@ -21,6 +21,7 @@ class DatabaseSeeder extends Seeder
             LocationSeeder::class,
             DeliveryLocationSeeder::class,
             TrolleySeeder::class,
+            ForkliftChecklistSeeder::class,
             BomSeeder::class,
             MachineCycleTimeSeeder::class,
             DerivedDataSeeder::class,

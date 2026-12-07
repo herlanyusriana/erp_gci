@@ -40,6 +40,12 @@ class ResetTransactionalData extends Command
      * @var list<string>
      */
     private const TRANSACTIONAL = [
+        // Pengelolaan Forklift (sesi pakai, inspeksi P2H, charging aki, tiket kerusakan)
+        'forklift_battery_chargings',
+        'forklift_maintenance_logs',
+        'forklift_usage_logs',
+        'forklift_inspection_results',
+        'forklift_inspections',
         // Pengiriman barang jadi
         'delivery_scans',
         'delivery_items',
@@ -88,6 +94,7 @@ class ResetTransactionalData extends Command
         'suppliers', 'subcontractors', 'customers', 'customer_prices', 'trucking_companies',
         'uoms', 'machines', 'machine_process', 'machine_cycle_times', 'processes',
         'locations', 'trolleys', 'config_masters',
+        'forklifts', 'forklift_operators', 'forklift_checklist_items',
         'roles', 'permissions', 'role_permission', 'role_user', 'users',
     ];
 
@@ -175,6 +182,12 @@ class ResetTransactionalData extends Command
                 'TRUNCATE TABLE %s RESTART IDENTITY CASCADE',
                 implode(', ', array_map(fn (string $t): string => '"'.$t.'"', [...$tables, ...$infra])),
             ));
+
+            if (Schema::hasTable('forklifts')) {
+                DB::table('forklifts')
+                    ->whereIn('status', ['in_use', 'charging', 'maintenance'])
+                    ->update(['status' => 'available']);
+            }
         } catch (Throwable $e) {
             $this->error('Gagal: '.$e->getMessage());
 

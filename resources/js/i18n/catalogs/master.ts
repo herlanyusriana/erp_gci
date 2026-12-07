@@ -264,7 +264,13 @@ export default {
         "subcontractorEmail": "Email",
         "subcontractorNpwp": "NPWP",
         "subcontractorBcFacility": "Fasilitas BC",
-        "subcontractorProcessNotes": "Catatan / Jenis Proses"
+        "subcontractorProcessNotes": "Catatan / Jenis Proses",
+        "forkliftsTitle": "Master Forklift",
+        "forkliftsSubtitle": "Unit Electric · Diesel · LPG · Stiker QR",
+        "forkliftOperatorsTitle": "Operator Forklift & SIO",
+        "forkliftOperatorsSubtitle": "Lisensi SIO · Kelas Tonase · Masa Berlaku",
+        "forkliftChecklistsTitle": "Checklist P2H Forklift",
+        "forkliftChecklistsSubtitle": "Butir inspeksi keamanan harian"
     },
     "en": {
         "add": "Add",
@@ -531,7 +537,13 @@ export default {
         "subcontractorEmail": "Email",
         "subcontractorNpwp": "Tax ID (NPWP)",
         "subcontractorBcFacility": "Customs Facility (BC)",
-        "subcontractorProcessNotes": "Notes / Process Types"
+        "subcontractorProcessNotes": "Notes / Process Types",
+        "forkliftsTitle": "Forklift Units Master",
+        "forkliftsSubtitle": "Electric · Diesel · LPG · QR Stickers",
+        "forkliftOperatorsTitle": "Forklift Operators & SIO",
+        "forkliftOperatorsSubtitle": "SIO Licenses · Capacity Class · Expiry",
+        "forkliftChecklistsTitle": "Forklift P2H Checklist",
+        "forkliftChecklistsSubtitle": "Daily safety inspection items"
     },
     "ko": {
         "add": "추가",
@@ -798,6 +810,12 @@ export default {
         "subcontractorEmail": "이메일",
         "subcontractorNpwp": "사업자등록번호 (NPWP)",
         "subcontractorBcFacility": "보세 구역 구분 (BC)",
-        "subcontractorProcessNotes": "비고 / 공정 유형"
+        "subcontractorProcessNotes": "비고 / 공정 유형",
+        "forkliftsTitle": "지게차 호기 마스터",
+        "forkliftsSubtitle": "전동 · 디젤 · LPG · QR 스티커",
+        "forkliftOperatorsTitle": "지게차 운전자 및 SIO",
+        "forkliftOperatorsSubtitle": "SIO 면허 · 허용 톤수 · 유효기간",
+        "forkliftChecklistsTitle": "지게차 P2H 점검표",
+        "forkliftChecklistsSubtitle": "일일 안전 점검 항목"
     }
 };

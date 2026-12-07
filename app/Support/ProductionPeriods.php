@@ -427,7 +427,7 @@ final class ProductionPeriods
      *
      * @return array{start: Carbon, end: Carbon}|null
      */
-    private static function sessionWindow(string $shift, Carbon $workDay): ?array
+    public static function sessionWindow(string $shift, Carbon $workDay): ?array
     {
         $config = self::scheduleFor($shift, $workDay);
         if ($config === null) {

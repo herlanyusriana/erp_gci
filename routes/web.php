@@ -5,6 +5,13 @@ use App\Http\Controllers\ConfigMasterController;
 use App\Http\Controllers\CustomerController;
 use App\Http\Controllers\CustomerPriceController;
 use App\Http\Controllers\DeliveryController;
+use App\Http\Controllers\ForkliftBatteryChargingController;
+use App\Http\Controllers\ForkliftChecklistItemController;
+use App\Http\Controllers\ForkliftController;
+use App\Http\Controllers\ForkliftMaintenanceController;
+use App\Http\Controllers\ForkliftMediaController;
+use App\Http\Controllers\ForkliftOperationController;
+use App\Http\Controllers\ForkliftOperatorController;
 use App\Http\Controllers\IncomingArrivalController;
 use App\Http\Controllers\IncomingQualityController;
 use App\Http\Controllers\LocaleController;
@@ -65,6 +72,7 @@ Route::middleware(['auth'])->group(function () {
     Route::get('/incoming-data', fn () => Inertia::render('Incoming/ModuleLauncher'))->name('incoming-data');
     Route::get('/production-data', fn () => Inertia::render('Production/ModuleLauncher'))->name('production-data');
     Route::get('/outgoing', fn () => Inertia::render('Outgoing/ModuleLauncher'))->name('outgoing-data');
+    Route::get('/forklift-data', fn () => Inertia::render('Forklift/ModuleLauncher'))->name('forklift-data');
     Route::redirect('/outgoing-data', '/outgoing');
 
     // Outgoing — pengeluaran material ke produksi
@@ -227,6 +235,32 @@ Route::middleware(['auth'])->group(function () {
     Route::get('production-receipts', [ProductionReceiptController::class, 'index'])->name('production-receipts.index');
     Route::get('production-receipts/{machine}/{part}', [ProductionReceiptController::class, 'detail'])
         ->whereNumber(['machine', 'part'])->name('production-receipts.detail');
+
+    // Forklift Management
+    Route::resource('forklifts', ForkliftController::class)->except(['show', 'create', 'edit'])->where(['forklift' => '[0-9]+']);
+    Route::get('forklifts/{forklift}/label', [ForkliftController::class, 'printLabel'])->whereNumber('forklift')->name('forklifts.label');
+    Route::post('forklifts/{forklift}/release-maintenance', [ForkliftMaintenanceController::class, 'releaseForklift'])->whereNumber('forklift')->name('forklifts.release-maintenance');
+
+    Route::resource('forklift-operators', ForkliftOperatorController::class)->except(['show', 'create', 'edit'])->where(['forklift_operator' => '[0-9]+']);
+    Route::resource('forklift-checklists', ForkliftChecklistItemController::class)->except(['show', 'create', 'edit'])->where(['forklift_checklist' => '[0-9]+']);
+
+    Route::get('forklift-operations', [ForkliftOperationController::class, 'operations'])->name('forklift-operations.index');
+    Route::post('forklift-operations/{usageLog}/force-checkout', [ForkliftOperationController::class, 'forceCheckout'])->whereNumber('usageLog')->name('forklift-operations.force-checkout');
+    Route::get('forklift-history', [ForkliftOperationController::class, 'history'])->name('forklift-history.index');
+    Route::get('forklift-history/export', [ForkliftOperationController::class, 'exportHistory'])->name('forklift-history.export');
+    Route::get('forklift-inspections', [ForkliftOperationController::class, 'inspections'])->name('forklift-inspections.index');
+
+    Route::get('forklift-charging', [ForkliftBatteryChargingController::class, 'index'])->name('forklift-charging.index');
+    Route::get('forklift-charging/print', [ForkliftBatteryChargingController::class, 'printSheet'])->name('forklift-charging.print');
+    Route::get('forklift-charging/export', [ForkliftBatteryChargingController::class, 'export'])->name('forklift-charging.export');
+    Route::post('forklift-charging/{charging}/force-finish', [ForkliftBatteryChargingController::class, 'forceFinish'])->whereNumber('charging')->name('forklift-charging.force-finish');
+
+    Route::get('forklift-maintenance', [ForkliftMaintenanceController::class, 'index'])->name('forklift-maintenance.index');
+    Route::post('forklift-maintenance', [ForkliftMaintenanceController::class, 'store'])->name('forklift-maintenance.store');
+    Route::post('forklift-maintenance/{maintenanceLog}/start-repair', [ForkliftMaintenanceController::class, 'startRepair'])->whereNumber('maintenanceLog')->name('forklift-maintenance.start-repair');
+    Route::post('forklift-maintenance/{maintenanceLog}/resolve', [ForkliftMaintenanceController::class, 'resolve'])->whereNumber('maintenanceLog')->name('forklift-maintenance.resolve');
+
+    Route::get('forklift-media/{type}/{id}', [ForkliftMediaController::class, 'show'])->whereNumber('id')->name('forklift-media.show');
 
     // Administration
     Route::resource('config', ConfigMasterController::class)->except(['show', 'create', 'edit'])->where(['config' => '[0-9]+']);

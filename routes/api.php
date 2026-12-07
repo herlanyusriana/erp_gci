@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\DeliveryApiController;
+use App\Http\Controllers\Api\ForkliftApiController;
 use App\Http\Controllers\Api\IncomingApiController;
 use App\Http\Controllers\Api\LabelHistoryApiController;
 use App\Http\Controllers\Api\LocationApiController;
@@ -9,6 +10,7 @@ use App\Http\Controllers\Api\MaterialBoardApiController;
 use App\Http\Controllers\Api\MaterialIssueApiController;
 use App\Http\Controllers\Api\ProductionReceiptController;
 use App\Http\Controllers\Api\WipBoardApiController;
+use App\Http\Controllers\ForkliftMediaController;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 
@@ -84,6 +86,23 @@ Route::middleware(['auth:sanctum', 'throttle:api'])->group(function () {
     Route::delete('/machines/{machine}/downtimes/{downtime}', [MaterialIssueApiController::class, 'destroyDowntime']);
     Route::get('/wip-candidates', [MaterialIssueApiController::class, 'wipCandidates']);
     Route::get('/wip-board', [WipBoardApiController::class, 'index']);
+
+    // Forklift Tracker APK
+    Route::prefix('forklift')->group(function () {
+        Route::middleware('permission:forklift.operate')->group(function () {
+            Route::get('/me', [ForkliftApiController::class, 'me']);
+            Route::post('/resolve', [ForkliftApiController::class, 'resolve']);
+            Route::post('/check-in', [ForkliftApiController::class, 'checkIn']);
+            Route::post('/sessions/{usageLog}/check-out', [ForkliftApiController::class, 'checkOut'])->whereNumber('usageLog');
+            Route::post('/sessions/{usageLog}/breakdown', [ForkliftApiController::class, 'breakdown'])->whereNumber('usageLog');
+            Route::post('/charging/resolve', [ForkliftApiController::class, 'resolveCharging']);
+            Route::post('/charging/start', [ForkliftApiController::class, 'startCharging']);
+            Route::post('/charging/{charging}/finish', [ForkliftApiController::class, 'finishCharging'])->whereNumber('charging');
+            Route::get('/my-history', [ForkliftApiController::class, 'myHistory']);
+        });
+
+        Route::get('/media/{type}/{id}', [ForkliftMediaController::class, 'show'])->whereNumber('id');
+    });
 
     Route::get('/user', function (Request $request) {
         return $request->user();

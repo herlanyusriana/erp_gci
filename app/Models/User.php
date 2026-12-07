@@ -6,6 +6,7 @@ namespace App\Models;
 use Database\Factories\UserFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
@@ -52,6 +53,11 @@ class User extends Authenticatable
             'is_active' => 'boolean',
             'apk_only' => 'boolean',
         ];
+    }
+
+    public function forkliftOperator(): HasOne
+    {
+        return $this->hasOne(ForkliftOperator::class);
     }
 
     public function roles(): BelongsToMany

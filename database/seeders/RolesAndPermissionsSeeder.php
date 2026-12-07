@@ -23,6 +23,7 @@ class RolesAndPermissionsSeeder extends Seeder
             'production' => 'Production',
             'qc' => 'QC',
             'engineering' => 'Engineering',
+            'forklift-operator' => 'Forklift Operator',
         ];
 
         $roleIds = [];
@@ -49,6 +50,8 @@ class RolesAndPermissionsSeeder extends Seeder
             'stock.issue',
             'stock.issue_approve',
             'delivery.oqc',
+            'forklift.view', 'forklift.create', 'forklift.update', 'forklift.delete',
+            'forklift.operator_manage', 'forklift.operate', 'forklift.force_checkout', 'forklift.maintain',
             'config.view', 'config.update',
             'role.view', 'role.create', 'role.update', 'role.delete',
             'user.view', 'user.create', 'user.update', 'user.delete',
@@ -68,7 +71,7 @@ class RolesAndPermissionsSeeder extends Seeder
             'part_substitute.view', 'uom.view', 'config.view', 'bom.view',
             'work_order.view', 'production.view', 'production_plan.view', 'location.view',
             'purchase_order.view', 'incoming.view', 'receive.view', 'stock.view',
-            'customer.view', 'delivery.view', 'customer_price.view', 'trolley.view',
+            'customer.view', 'delivery.view', 'customer_price.view', 'trolley.view', 'forklift.view',
             'role.view', 'user.view',
         ];
 
@@ -76,15 +79,18 @@ class RolesAndPermissionsSeeder extends Seeder
             'super-admin' => array_keys($permissionIds),
             'management' => array_values(array_filter(
                 array_keys($permissionIds),
-                fn (string $name) => ! str_starts_with($name, 'role.') && ! str_starts_with($name, 'user.'),
+                fn (string $name) => ! str_starts_with($name, 'role.')
+                    && ! str_starts_with($name, 'user.')
+                    && (! str_starts_with($name, 'forklift.') || $name === 'forklift.view'),
             )),
-            'it-admin' => array_merge($viewAll, ['config.update', 'role.create', 'role.update', 'role.delete', 'user.create', 'user.update', 'user.delete']),
+            'it-admin' => array_merge($viewAll, ['config.update', 'role.create', 'role.update', 'role.delete', 'user.create', 'user.update', 'user.delete', 'forklift.operator_manage']),
             'ppic' => array_merge($viewAll, ['production.create', 'production.update', 'production.delete', 'production_plan.create', 'production_plan.update', 'production_plan.delete', 'work_order.create', 'work_order.update', 'bom.create', 'bom.update', 'stock.issue_approve', 'delivery.create', 'delivery.update', 'delivery.delete', 'delivery.oqc', 'customer_price.create', 'customer_price.update', 'customer_price.delete', 'trolley.create', 'trolley.update', 'trolley.delete']),
             'purchasing' => array_merge($viewAll, ['supplier.create', 'supplier.update', 'supplier.delete', 'subcontractor.create', 'subcontractor.update', 'subcontractor.delete', 'trucking.create', 'trucking.update', 'trucking.delete', 'purchase_order.create', 'purchase_order.update', 'purchase_order.delete', 'incoming.create', 'incoming.update']),
-            'warehouse' => array_merge($viewAll, ['incoming.create', 'incoming.update', 'incoming.delete', 'receive.create', 'receive.update', 'receive.delete', 'stock.issue', 'location.create', 'location.update', 'location.delete', 'delivery.create', 'delivery.update', 'delivery.delete', 'delivery.oqc', 'customer.create', 'customer.update', 'subcontractor.create', 'subcontractor.update', 'subcontractor.delete', 'trolley.create', 'trolley.update', 'trolley.delete']),
-            'production' => array_merge($viewAll, ['work_order.create', 'work_order.update', 'work_order.delete', 'production.create', 'production.update', 'production.delete', 'stock.issue']),
+            'warehouse' => array_merge($viewAll, ['incoming.create', 'incoming.update', 'incoming.delete', 'receive.create', 'receive.update', 'receive.delete', 'stock.issue', 'location.create', 'location.update', 'location.delete', 'delivery.create', 'delivery.update', 'delivery.delete', 'delivery.oqc', 'customer.create', 'customer.update', 'subcontractor.create', 'subcontractor.update', 'subcontractor.delete', 'trolley.create', 'trolley.update', 'trolley.delete', 'forklift.operator_manage', 'forklift.force_checkout']),
+            'production' => array_merge($viewAll, ['work_order.create', 'work_order.update', 'work_order.delete', 'production.create', 'production.update', 'production.delete', 'stock.issue', 'forklift.operator_manage', 'forklift.force_checkout']),
             'qc' => array_merge($viewAll, ['incoming.update', 'receive.view', 'delivery.oqc']),
-            'engineering' => array_merge($viewAll, ['part.create', 'part.update', 'part.delete', 'bom.create', 'bom.update', 'bom.delete', 'machine.create', 'machine.update', 'machine.delete', 'process.create', 'process.update', 'process.delete', 'part_substitute.create', 'part_substitute.update', 'part_substitute.delete', 'uom.create', 'uom.update', 'uom.delete']),
+            'engineering' => array_merge($viewAll, ['part.create', 'part.update', 'part.delete', 'bom.create', 'bom.update', 'bom.delete', 'machine.create', 'machine.update', 'machine.delete', 'process.create', 'process.update', 'process.delete', 'part_substitute.create', 'part_substitute.update', 'part_substitute.delete', 'uom.create', 'uom.update', 'uom.delete', 'forklift.create', 'forklift.update', 'forklift.delete', 'forklift.maintain']),
+            'forklift-operator' => ['forklift.operate'],
         ];
 
         foreach ($rolePerms as $roleName => $perms) {

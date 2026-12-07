@@ -2,9 +2,36 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { Head, router } from '@inertiajs/vue3';
 import { useI18n } from 'vue-i18n';
+import {
+    ArcElement,
+    BarElement,
+    CategoryScale,
+    Chart as ChartJS,
+    Filler,
+    Legend,
+    LinearScale,
+    LineElement,
+    PointElement,
+    Tooltip,
+    type ChartData,
+    type ChartOptions,
+} from 'chart.js';
+import { Bar, Doughnut, Line } from 'vue-chartjs';
 import AppLayout from '@/Layouts/AppLayout.vue';
 import BackButton from '@/Components/BackButton.vue';
 import Modal from '@/Components/Modal.vue';
+
+ChartJS.register(
+    CategoryScale,
+    LinearScale,
+    PointElement,
+    LineElement,
+    BarElement,
+    ArcElement,
+    Filler,
+    Tooltip,
+    Legend,
+);
 
 interface OverviewPoint {
     period: number;
@@ -126,8 +153,6 @@ const selectedDate = ref(props.dashboard.meta.date);
 const selectedShift = ref<'1' | '2' | '3' | 'all'>(props.dashboard.meta.shift);
 const autoRefresh = ref(true);
 const refreshing = ref(false);
-const hoveredPeriodIndex = ref<number | null>(null);
-const hoveredSparkIndex = ref<number | null>(null);
 
 const activeModal = ref<'machines' | 'reject' | 'downtime' | null>(null);
 const machineStatusFilter = ref<'all' | 'running' | 'idle' | 'stopped'>('all');
@@ -198,127 +223,309 @@ const fmtCompact = (val: number) => {
 
 const clampPct = (val: number) => Math.max(0, Math.min(100, val));
 
-// === SVG Line Chart: Production Overview ===
-const chartW = 640;
-const chartH = 228;
-const padLeft = 46;
-const padRight = 18;
-const padTop = 16;
-const padBottom = 32;
-const innerW = chartW - padLeft - padRight;
-const innerH = chartH - padTop - padBottom;
-
-const chartMaxY = computed(() => {
+// === 1. Chart.js Line Chart: Production Overview ===
+const overviewChartData = computed<ChartData<'line'>>(() => {
     const pts = props.dashboard.production_overview.points;
-    let maxVal = 0;
-    for (const p of pts) {
-        maxVal = Math.max(maxVal, p.target_cumulative, p.actual_cumulative ?? 0);
-    }
-    if (maxVal <= 0) {
-        return 100;
-    }
-    const magnitude = Math.pow(10, Math.floor(Math.log10(maxVal)));
-    const nice = Math.ceil((maxVal * 1.15) / (magnitude / 2)) * (magnitude / 2);
-    return Math.max(nice, 10);
+
+    return {
+        labels: pts.map((p) => p.short_label),
+        datasets: [
+            {
+                label: t('production.mfgDashboard.actual'),
+                data: pts.map((p) => p.actual_cumulative),
+                borderColor: '#24106C',
+                backgroundColor: 'rgba(36, 16, 108, 0.12)',
+                fill: true,
+                tension: 0.3,
+                borderWidth: 3,
+                pointRadius: pts.map((p) => (p.is_current ? 5.5 : 3.5)),
+                pointHoverRadius: 6,
+                pointBackgroundColor: '#24106C',
+                pointBorderColor: '#FFFFFF',
+                pointBorderWidth: 2,
+                spanGaps: false,
+            },
+            {
+                label: t('production.mfgDashboard.target'),
+                data: pts.map((p) => p.target_cumulative),
+                borderColor: '#64748B',
+                backgroundColor: 'transparent',
+                borderDash: [6, 5],
+                borderWidth: 2,
+                fill: false,
+                tension: 0.2,
+                pointRadius: 2.5,
+                pointHoverRadius: 5,
+                pointBackgroundColor: '#FFFFFF',
+                pointBorderColor: '#64748B',
+                pointBorderWidth: 1.5,
+            },
+        ],
+    };
 });
 
-const yTicks = computed(() => {
-    const max = chartMaxY.value;
-    return [0, 0.25, 0.5, 0.75, 1].map((ratio) => ({
-        value: max * ratio,
-        y: padTop + innerH * (1 - ratio),
-    }));
-});
+const overviewChartOptions = computed<ChartOptions<'line'>>(() => ({
+    responsive: true,
+    maintainAspectRatio: false,
+    animation: {
+        duration: 750,
+        easing: 'easeOutQuart',
+    },
+    interaction: {
+        mode: 'index',
+        intersect: false,
+    },
+    plugins: {
+        legend: {
+            display: false,
+        },
+        tooltip: {
+            backgroundColor: '#17202A',
+            titleColor: '#FFFFFF',
+            bodyColor: '#F7F9FC',
+            padding: 10,
+            cornerRadius: 8,
+            callbacks: {
+                title: (items) => {
+                    const idx = items[0]?.dataIndex ?? 0;
+                    return props.dashboard.production_overview.points[idx]?.label ?? '';
+                },
+                afterBody: (items) => {
+                    const idx = items[0]?.dataIndex ?? 0;
+                    const pt = props.dashboard.production_overview.points[idx];
+                    if (!pt) {
+                        return '';
+                    }
+                    return `${t('production.mfgDashboard.periodOutput')}: ${fmtNumber(pt.period_actual)}`;
+                },
+            },
+        },
+    },
+    scales: {
+        x: {
+            grid: {
+                display: false,
+            },
+            ticks: {
+                color: '#64748B',
+                font: { size: 11, weight: 500 },
+            },
+        },
+        y: {
+            beginAtZero: true,
+            grid: {
+                color: '#D9E2EC',
+            },
+            border: {
+                display: false,
+            },
+            ticks: {
+                color: '#64748B',
+                font: { size: 11 },
+                callback: (value) => fmtCompact(Number(value)),
+            },
+        },
+    },
+}));
 
-const chartPoints = computed(() => {
-    const pts = props.dashboard.production_overview.points;
-    const n = pts.length;
-    const max = chartMaxY.value;
-
-    return pts.map((p, idx) => {
-        const x = n <= 1 ? padLeft + innerW / 2 : padLeft + (innerW * idx) / (n - 1);
-        const yTarget = padTop + innerH * (1 - p.target_cumulative / max);
-        const yActual = p.actual_cumulative !== null ? padTop + innerH * (1 - p.actual_cumulative / max) : null;
-
-        return {
-            ...p,
-            idx,
-            x,
-            yTarget,
-            yActual,
-        };
-    });
-});
-
-const targetPolyline = computed(() =>
-    chartPoints.value.map((p) => `${p.x.toFixed(1)},${p.yTarget.toFixed(1)}`).join(' '),
-);
-
-const actualPointsOnly = computed(() => chartPoints.value.filter((p) => p.yActual !== null));
-
-const actualPolyline = computed(() =>
-    actualPointsOnly.value.map((p) => `${p.x.toFixed(1)},${(p.yActual as number).toFixed(1)}`).join(' '),
-);
-
-const actualAreaPath = computed(() => {
-    const pts = actualPointsOnly.value;
-    if (pts.length === 0) {
-        return '';
-    }
-    const baseY = padTop + innerH;
-    const first = pts[0];
-    const last = pts[pts.length - 1];
-    const line = pts.map((p) => `L ${p.x.toFixed(1)} ${(p.yActual as number).toFixed(1)}`).join(' ');
-    return `M ${first.x.toFixed(1)} ${baseY.toFixed(1)} ${line} L ${last.x.toFixed(1)} ${baseY.toFixed(1)} Z`;
-});
-
-const hoveredPeriod = computed(() => {
-    if (hoveredPeriodIndex.value === null) {
-        return null;
-    }
-    return chartPoints.value[hoveredPeriodIndex.value] ?? null;
-});
-
-// === SVG Donut Chart: Machine Status ===
-const donutRadius = 62;
-const donutCirc = 2 * Math.PI * donutRadius;
-
-const donutSegments = computed(() => {
+// === 2. Chart.js Doughnut Chart: Machine Status ===
+const statusLegendItems = computed(() => {
     const ms = props.dashboard.machine_status;
-    const total = Math.max(1, ms.total);
-    const items = [
-        { key: 'running' as const, count: ms.running, color: '#15803D', label: t('production.mfgDashboard.statusRunning') },
-        { key: 'idle' as const, count: ms.idle, color: '#B45309', label: t('production.mfgDashboard.statusIdle') },
-        { key: 'stopped' as const, count: ms.stopped, color: '#B91C1C', label: t('production.mfgDashboard.statusStopped') },
+    const total = ms.total;
+    return [
+        {
+            key: 'running' as const,
+            count: ms.running,
+            pct: total > 0 ? Math.round((ms.running / total) * 100) : 0,
+            color: '#15803D',
+            label: t('production.mfgDashboard.statusRunning'),
+        },
+        {
+            key: 'idle' as const,
+            count: ms.idle,
+            pct: total > 0 ? Math.round((ms.idle / total) * 100) : 0,
+            color: '#B45309',
+            label: t('production.mfgDashboard.statusIdle'),
+        },
+        {
+            key: 'stopped' as const,
+            count: ms.stopped,
+            pct: total > 0 ? Math.round((ms.stopped / total) * 100) : 0,
+            color: '#B91C1C',
+            label: t('production.mfgDashboard.statusStopped'),
+        },
     ];
-
-    let offset = 0;
-    return items.map((it) => {
-        const fraction = it.count / total;
-        const length = fraction * donutCirc;
-        const seg = {
-            ...it,
-            pct: ms.total > 0 ? Math.round((it.count / ms.total) * 100) : 0,
-            dasharray: `${length.toFixed(2)} ${(donutCirc - length).toFixed(2)}`,
-            dashoffset: (-offset).toFixed(2),
-        };
-        offset += length;
-        return seg;
-    });
 });
 
-// === Reject Sparkline ===
-const sparkMax = computed(() => {
-    const max = Math.max(...props.dashboard.reject_rate.sparkline.map((s) => s.qty_reject), 0);
-    return max > 0 ? max : 1;
+const donutChartData = computed<ChartData<'doughnut'>>(() => ({
+    labels: statusLegendItems.value.map((s) => s.label),
+    datasets: [
+        {
+            data: statusLegendItems.value.map((s) => s.count),
+            backgroundColor: statusLegendItems.value.map((s) => s.color),
+            borderColor: '#FFFFFF',
+            borderWidth: 3,
+            hoverOffset: 6,
+        },
+    ],
+}));
+
+const donutChartOptions = computed<ChartOptions<'doughnut'>>(() => ({
+    responsive: true,
+    maintainAspectRatio: false,
+    cutout: '70%',
+    animation: {
+        animateRotate: true,
+        animateScale: true,
+        duration: 750,
+        easing: 'easeOutQuart',
+    },
+    plugins: {
+        legend: {
+            display: false,
+        },
+        tooltip: {
+            backgroundColor: '#17202A',
+            padding: 8,
+            cornerRadius: 8,
+            callbacks: {
+                label: (ctx) => {
+                    const item = statusLegendItems.value[ctx.dataIndex];
+                    return item ? ` ${item.label}: ${item.count} (${item.pct}%)` : '';
+                },
+            },
+        },
+    },
+    onClick: (_event, elements) => {
+        if (elements.length > 0) {
+            const clicked = statusLegendItems.value[elements[0].index];
+            if (clicked) {
+                openMachineModal(clicked.key);
+            }
+        }
+    },
+}));
+
+// === 3. Chart.js Mini Bar Sparkline: Reject Rate ===
+const rejectSparkData = computed<ChartData<'bar'>>(() => {
+    const pts = props.dashboard.reject_rate.sparkline;
+    return {
+        labels: pts.map((p) => p.label),
+        datasets: [
+            {
+                label: t('production.mfgDashboard.reject'),
+                data: pts.map((p) => p.qty_reject),
+                backgroundColor: pts.map((p) => (p.qty_reject > 0 ? '#B91C1C' : '#D9E2EC')),
+                borderRadius: 4,
+                minBarLength: 4,
+            },
+        ],
+    };
 });
 
-// === Top 5 Production Lines ===
-const topLinesMax = computed(() => {
-    const vals = props.dashboard.top_lines.flatMap((l) => [l.actual, l.target]);
-    const max = Math.max(...vals, 0);
-    return max > 0 ? max : 1;
-});
+const rejectSparkOptions = computed<ChartOptions<'bar'>>(() => ({
+    responsive: true,
+    maintainAspectRatio: false,
+    animation: {
+        duration: 650,
+        easing: 'easeOutQuart',
+    },
+    plugins: {
+        legend: { display: false },
+        tooltip: {
+            backgroundColor: '#17202A',
+            padding: 8,
+            cornerRadius: 8,
+            callbacks: {
+                title: (items) => {
+                    const idx = items[0]?.dataIndex ?? 0;
+                    return props.dashboard.reject_rate.sparkline[idx]?.period_label ?? '';
+                },
+                label: (ctx) => {
+                    const pt = props.dashboard.reject_rate.sparkline[ctx.dataIndex];
+                    return pt ? ` ${fmtNumber(pt.qty_reject)} ${t('production.mfgDashboard.rejectUnits')} (${pt.rate}%)` : '';
+                },
+            },
+        },
+    },
+    scales: {
+        x: {
+            grid: { display: false },
+            border: { display: false },
+            ticks: { color: '#64748B', font: { size: 10 } },
+        },
+        y: {
+            display: false,
+            beginAtZero: true,
+        },
+    },
+}));
+
+// === 4. Chart.js Horizontal Bar: Top 5 Production Lines (Fixed Order 1-5) ===
+const topLinesChartData = computed<ChartData<'bar'>>(() => ({
+    labels: props.dashboard.top_lines.map((l) => `${l.rank}. ${l.label}`),
+    datasets: [
+        {
+            label: t('production.mfgDashboard.actual'),
+            data: props.dashboard.top_lines.map((l) => l.actual),
+            backgroundColor: '#24106C',
+            hoverBackgroundColor: '#1B0C52',
+            borderRadius: 6,
+            barThickness: 16,
+            minBarLength: 2,
+        },
+    ],
+}));
+
+const topLinesChartOptions = computed<ChartOptions<'bar'>>(() => ({
+    indexAxis: 'y',
+    responsive: true,
+    maintainAspectRatio: false,
+    animation: {
+        duration: 750,
+        easing: 'easeOutQuart',
+    },
+    plugins: {
+        legend: { display: false },
+        tooltip: {
+            backgroundColor: '#17202A',
+            padding: 10,
+            cornerRadius: 8,
+            callbacks: {
+                label: (ctx) => {
+                    const line = props.dashboard.top_lines[ctx.dataIndex];
+                    if (!line) {
+                        return '';
+                    }
+                    const base = ` ${t('production.mfgDashboard.actual')}: ${fmtNumber(line.actual)}`;
+                    return line.target > 0
+                        ? `${base} / ${t('production.mfgDashboard.target')}: ${fmtNumber(line.target)} (${line.pct}%)`
+                        : base;
+                },
+            },
+        },
+    },
+    scales: {
+        x: {
+            beginAtZero: true,
+            grid: { color: '#D9E2EC' },
+            border: { display: false },
+            ticks: {
+                color: '#64748B',
+                font: { size: 10 },
+                callback: (val) => fmtCompact(Number(val)),
+            },
+        },
+        y: {
+            grid: { display: false },
+            border: { display: false },
+            ticks: {
+                color: '#17202A',
+                font: { size: 11, weight: 600 },
+            },
+        },
+    },
+}));
 
 const openMachineModal = (filter: 'all' | 'running' | 'idle' | 'stopped' = 'all') => {
     machineStatusFilter.value = filter;
@@ -452,7 +659,7 @@ const statusBadgeClass = (status: 'running' | 'idle' | 'stopped') => {
                     </div>
                     <div class="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-background">
                         <div
-                            class="h-full rounded-full bg-primary transition-all duration-500"
+                            class="h-full rounded-full bg-primary transition-all duration-700"
                             :style="{ width: `${clampPct(props.dashboard.kpis.production_output.pct)}%` }"
                         />
                     </div>
@@ -490,7 +697,7 @@ const statusBadgeClass = (status: 'running' | 'idle' | 'stopped') => {
                     </div>
                     <div class="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-background">
                         <div
-                            class="h-full rounded-full bg-success transition-all duration-500"
+                            class="h-full rounded-full bg-success transition-all duration-700"
                             :style="{ width: `${clampPct(props.dashboard.kpis.production_efficiency.value)}%` }"
                         />
                     </div>
@@ -517,7 +724,7 @@ const statusBadgeClass = (status: 'running' | 'idle' | 'stopped') => {
                     </div>
                     <div class="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-background">
                         <div
-                            class="h-full rounded-full bg-warning transition-all duration-500"
+                            class="h-full rounded-full bg-warning transition-all duration-700"
                             :style="{ width: `${clampPct(props.dashboard.kpis.machine_utilization.value)}%` }"
                         />
                     </div>
@@ -548,14 +755,14 @@ const statusBadgeClass = (status: 'running' | 'idle' | 'stopped') => {
                     </div>
                     <div class="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-background">
                         <div
-                            class="h-full rounded-full bg-info transition-all duration-500"
+                            class="h-full rounded-full bg-info transition-all duration-700"
                             :style="{ width: `${props.dashboard.kpis.quality_rate.has_data ? clampPct(props.dashboard.kpis.quality_rate.value) : 0}%` }"
                         />
                     </div>
                 </div>
             </div>
 
-            <!-- Row 2: Production Overview (Line Chart) + Machine Status (Donut Chart) -->
+            <!-- Row 2: Production Overview (Chart.js Line) + Machine Status (Chart.js Doughnut) -->
             <div class="grid grid-cols-1 gap-5 lg:grid-cols-12">
                 <!-- Production Overview -->
                 <div class="rounded-xl border border-borderline bg-surface p-5 shadow-sm lg:col-span-7">
@@ -584,140 +791,12 @@ const statusBadgeClass = (status: 'running' | 'idle' | 'stopped') => {
                         </div>
                     </div>
 
-                    <div class="relative mt-4">
-                        <svg :viewBox="`0 0 ${chartW} ${chartH}`" class="h-60 w-full select-none overflow-visible">
-                            <defs>
-                                <linearGradient id="mfgActualFill" x1="0" y1="0" x2="0" y2="1">
-                                    <stop offset="0%" stop-color="#24106C" stop-opacity="0.16" />
-                                    <stop offset="100%" stop-color="#24106C" stop-opacity="0.01" />
-                                </linearGradient>
-                            </defs>
-
-                            <!-- Horizontal grid lines + Y labels -->
-                            <g v-for="tick in yTicks" :key="tick.value">
-                                <line
-                                    :x1="padLeft"
-                                    :x2="chartW - padRight"
-                                    :y1="tick.y"
-                                    :y2="tick.y"
-                                    stroke="#D9E2EC"
-                                    stroke-width="1"
-                                />
-                                <text
-                                    :x="padLeft - 8"
-                                    :y="tick.y + 4"
-                                    text-anchor="end"
-                                    fill="#64748B"
-                                    font-size="11"
-                                >
-                                    {{ fmtCompact(tick.value) }}
-                                </text>
-                            </g>
-
-                            <!-- Area under actual curve -->
-                            <path v-if="actualAreaPath" :d="actualAreaPath" fill="url(#mfgActualFill)" />
-
-                            <!-- Target dashed line -->
-                            <polyline
-                                v-if="targetPolyline"
-                                :points="targetPolyline"
-                                fill="none"
-                                stroke="#64748B"
-                                stroke-width="2"
-                                stroke-dasharray="6 5"
-                            />
-
-                            <!-- Actual solid line -->
-                            <polyline
-                                v-if="actualPolyline"
-                                :points="actualPolyline"
-                                fill="none"
-                                stroke="#24106C"
-                                stroke-width="3"
-                                stroke-linecap="round"
-                                stroke-linejoin="round"
-                            />
-
-                            <!-- Data points + hover targets + X labels -->
-                            <g v-for="pt in chartPoints" :key="pt.period">
-                                <line
-                                    v-if="hoveredPeriodIndex === pt.idx"
-                                    :x1="pt.x"
-                                    :x2="pt.x"
-                                    :y1="padTop"
-                                    :y2="padTop + innerH"
-                                    stroke="#24106C"
-                                    stroke-opacity="0.25"
-                                    stroke-dasharray="3 3"
-                                />
-                                <circle
-                                    :cx="pt.x"
-                                    :cy="pt.yTarget"
-                                    :r="hoveredPeriodIndex === pt.idx ? 4 : 2.5"
-                                    fill="#FFFFFF"
-                                    stroke="#64748B"
-                                    stroke-width="1.8"
-                                />
-                                <circle
-                                    v-if="pt.yActual !== null"
-                                    :cx="pt.x"
-                                    :cy="pt.yActual"
-                                    :r="hoveredPeriodIndex === pt.idx || pt.is_current ? 5 : 3.5"
-                                    fill="#24106C"
-                                    stroke="#FFFFFF"
-                                    stroke-width="2"
-                                />
-                                <text
-                                    :x="pt.x"
-                                    :y="chartH - 8"
-                                    text-anchor="middle"
-                                    :fill="pt.is_current ? '#24106C' : '#64748B'"
-                                    :font-weight="pt.is_current ? '700' : '500'"
-                                    font-size="11"
-                                >
-                                    {{ pt.short_label }}
-                                </text>
-                                <!-- Invisible hit column for smooth hover -->
-                                <rect
-                                    :x="pt.x - 24"
-                                    :y="padTop"
-                                    width="48"
-                                    :height="innerH + padBottom"
-                                    fill="transparent"
-                                    class="cursor-pointer"
-                                    @mouseenter="hoveredPeriodIndex = pt.idx"
-                                    @mouseleave="hoveredPeriodIndex = null"
-                                />
-                            </g>
-                        </svg>
-
-                        <!-- Hover Tooltip -->
-                        <div
-                            v-if="hoveredPeriod"
-                            class="pointer-events-none absolute right-2 top-1 rounded-lg border border-borderline bg-surface/95 px-3 py-2 text-xs shadow-md"
-                        >
-                            <div class="font-bold text-ink-primary">{{ hoveredPeriod.label }}</div>
-                            <div class="mt-1 space-y-0.5 tabular-nums">
-                                <div class="flex justify-between gap-4">
-                                    <span class="text-ink-secondary">{{ t('production.mfgDashboard.actualCum') }}:</span>
-                                    <strong class="text-primary">
-                                        {{ hoveredPeriod.actual_cumulative !== null ? fmtNumber(hoveredPeriod.actual_cumulative) : '—' }}
-                                    </strong>
-                                </div>
-                                <div class="flex justify-between gap-4">
-                                    <span class="text-ink-secondary">{{ t('production.mfgDashboard.targetCum') }}:</span>
-                                    <strong class="text-ink-primary">{{ fmtNumber(hoveredPeriod.target_cumulative) }}</strong>
-                                </div>
-                                <div class="flex justify-between gap-4 border-t border-borderline pt-0.5">
-                                    <span class="text-ink-secondary">{{ t('production.mfgDashboard.periodOutput') }}:</span>
-                                    <strong class="text-ink-primary">{{ fmtNumber(hoveredPeriod.period_actual) }}</strong>
-                                </div>
-                            </div>
-                        </div>
+                    <div class="mt-4 h-60 w-full">
+                        <Line :data="overviewChartData" :options="overviewChartOptions" />
                     </div>
                 </div>
 
-                <!-- Machine Status (Donut Chart) -->
+                <!-- Machine Status (Chart.js Doughnut) -->
                 <div class="flex flex-col justify-between rounded-xl border border-borderline bg-surface p-5 shadow-sm lg:col-span-5">
                     <div class="flex items-center justify-between gap-2">
                         <h2 class="text-sm font-bold uppercase tracking-wider text-ink-primary">
@@ -733,27 +812,9 @@ const statusBadgeClass = (status: 'running' | 'idle' | 'stopped') => {
                     </div>
 
                     <div class="my-4 flex flex-col items-center justify-around gap-6 sm:flex-row">
-                        <button
-                            type="button"
-                            class="relative flex h-44 w-44 items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-                            @click="openMachineModal('all')"
-                        >
-                            <svg viewBox="0 0 160 160" class="h-44 w-44 -rotate-90">
-                                <circle cx="80" cy="80" :r="donutRadius" fill="none" stroke="#F7F9FC" stroke-width="22" />
-                                <circle
-                                    v-for="seg in donutSegments"
-                                    :key="seg.key"
-                                    cx="80"
-                                    cy="80"
-                                    :r="donutRadius"
-                                    fill="none"
-                                    :stroke="seg.color"
-                                    stroke-width="22"
-                                    :stroke-dasharray="seg.dasharray"
-                                    :stroke-dashoffset="seg.dashoffset"
-                                />
-                            </svg>
-                            <div class="absolute inset-0 flex flex-col items-center justify-center">
+                        <div class="relative h-44 w-44">
+                            <Doughnut :data="donutChartData" :options="donutChartOptions" />
+                            <div class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
                                 <span class="text-3xl font-bold tabular-nums text-ink-primary">
                                     {{ props.dashboard.machine_status.total }}
                                 </span>
@@ -761,11 +822,11 @@ const statusBadgeClass = (status: 'running' | 'idle' | 'stopped') => {
                                     {{ t('production.mfgDashboard.total') }}
                                 </span>
                             </div>
-                        </button>
+                        </div>
 
                         <div class="w-full space-y-2.5 sm:w-48">
                             <button
-                                v-for="seg in donutSegments"
+                                v-for="seg in statusLegendItems"
                                 :key="seg.key"
                                 type="button"
                                 class="flex w-full items-center justify-between rounded-lg border border-transparent px-2.5 py-1.5 text-left text-sm transition hover:border-borderline hover:bg-background"
@@ -826,34 +887,13 @@ const statusBadgeClass = (status: 'running' | 'idle' | 'stopped') => {
                         </div>
                     </div>
 
-                    <!-- Mini Sparkline per Period -->
+                    <!-- Chart.js Mini Bar Sparkline per Period -->
                     <div class="mt-4">
-                        <div class="flex h-16 items-end gap-1.5">
-                            <div
-                                v-for="(bar, idx) in props.dashboard.reject_rate.sparkline"
-                                :key="idx"
-                                class="group relative flex h-full flex-1 flex-col items-center justify-end"
-                                @mouseenter="hoveredSparkIndex = idx"
-                                @mouseleave="hoveredSparkIndex = null"
-                            >
-                                <div
-                                    :class="bar.qty_reject > 0 ? 'bg-danger' : 'bg-borderline'"
-                                    class="w-full rounded-t transition-all"
-                                    :style="{
-                                        height: `${bar.qty_reject > 0 ? Math.max(18, Math.round((bar.qty_reject / sparkMax) * 100)) : 12}%`,
-                                    }"
-                                    :title="`${bar.period_label}: ${fmtNumber(bar.qty_reject)} (${bar.rate}%)`"
-                                />
-                            </div>
+                        <div class="h-24 w-full">
+                            <Bar :data="rejectSparkData" :options="rejectSparkOptions" />
                         </div>
                         <div class="mt-1.5 flex items-center justify-between text-[11px] text-ink-secondary">
-                            <span v-if="hoveredSparkIndex !== null && props.dashboard.reject_rate.sparkline[hoveredSparkIndex]">
-                                {{ props.dashboard.reject_rate.sparkline[hoveredSparkIndex].period_label }}:
-                                <strong class="tabular-nums text-ink-primary">
-                                    {{ fmtNumber(props.dashboard.reject_rate.sparkline[hoveredSparkIndex].qty_reject) }}
-                                </strong>
-                            </span>
-                            <span v-else>{{ t('production.mfgDashboard.rejectByPeriod') }}</span>
+                            <span>{{ t('production.mfgDashboard.rejectByPeriod') }}</span>
                             <button
                                 type="button"
                                 class="font-semibold text-primary hover:text-primary-hover"
@@ -920,7 +960,7 @@ const statusBadgeClass = (status: 'running' | 'idle' | 'stopped') => {
                     </div>
                 </div>
 
-                <!-- Top 5 Production Lines (Fixed Order 1-5) -->
+                <!-- Top 5 Production Lines (Chart.js Horizontal Bar, Fixed Order 1-5) -->
                 <div class="flex flex-col justify-between rounded-xl border border-borderline bg-surface p-5 shadow-sm">
                     <div class="flex items-center justify-between gap-2">
                         <h2 class="text-sm font-bold uppercase tracking-wider text-ink-primary">
@@ -929,32 +969,8 @@ const statusBadgeClass = (status: 'running' | 'idle' | 'stopped') => {
                         <span class="text-[11px] text-ink-secondary">{{ t('production.mfgDashboard.units') }}</span>
                     </div>
 
-                    <div class="mt-4 space-y-3">
-                        <div
-                            v-for="line in props.dashboard.top_lines"
-                            :key="line.code"
-                            class="space-y-1"
-                            :title="`${line.label} — ${t('production.mfgDashboard.actual')}: ${fmtNumber(line.actual)} / ${t('production.mfgDashboard.target')}: ${fmtNumber(line.target)} (${line.pct}%)`"
-                        >
-                            <div class="flex items-center justify-between gap-2 text-xs">
-                                <span class="truncate font-semibold text-ink-primary">
-                                    <span class="mr-1 tabular-nums text-ink-secondary">{{ line.rank }}.</span>
-                                    {{ line.label }}
-                                </span>
-                                <span class="shrink-0 font-bold tabular-nums text-ink-primary">
-                                    {{ fmtNumber(line.actual) }}
-                                    <span v-if="line.target > 0" class="ml-1 text-[11px] font-normal text-ink-secondary">
-                                        ({{ line.pct }}%)
-                                    </span>
-                                </span>
-                            </div>
-                            <div class="h-2.5 w-full overflow-hidden rounded-full bg-background">
-                                <div
-                                    class="h-full rounded-full bg-primary transition-all duration-500"
-                                    :style="{ width: `${line.actual > 0 ? Math.max(4, Math.round((line.actual / topLinesMax) * 100)) : 0}%` }"
-                                />
-                            </div>
-                        </div>
+                    <div class="mt-3 h-48 w-full">
+                        <Bar :data="topLinesChartData" :options="topLinesChartOptions" />
                     </div>
                 </div>
             </div>

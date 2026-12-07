@@ -108,6 +108,7 @@ class ForkliftOperationController extends Controller
 
         return Inertia::render('Forklift/Operations/Index', [
             'summary' => $this->analyticsService->liveSummary(),
+            'charts' => $this->analyticsService->dashboardCharts(),
             'units' => $units,
             'filters' => [
                 'search' => $search,

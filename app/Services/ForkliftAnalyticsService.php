@@ -153,6 +153,155 @@ final class ForkliftAnalyticsService
     }
 
     /**
+     * Data grafik interaktif (Chart.js) untuk Dashboard Operasional Forklift.
+     *
+     * @return array<string, mixed>
+     */
+    public function dashboardCharts(?Carbon $now = null): array
+    {
+        $plantNow = $this->sessionService->plantNow($now);
+        $todayStr = $plantNow->toDateString();
+        $startDay = $plantNow->copy()->subDays(6)->startOfDay();
+        $startStr = $startDay->toDateString();
+
+        $days = [];
+        for ($i = 0; $i < 7; $i++) {
+            $d = $startDay->copy()->addDays($i);
+            $days[$d->toDateString()] = [
+                'date' => $d->toDateString(),
+                'label' => $d->format('d M'),
+                'operating_hours' => 0.0,
+                'sessions' => 0,
+                'charging_sessions' => 0,
+                'p2h_passed' => 0,
+                'p2h_warning' => 0,
+                'p2h_failed' => 0,
+            ];
+        }
+
+        // 1. Trend pemakaian 7 hari + Top 5 unit teraktif
+        $usageLogs = ForkliftUsageLog::query()
+            ->with('forklift:id,code,name,power_type')
+            ->whereDate('work_date', '>=', $startStr)
+            ->whereDate('work_date', '<=', $todayStr)
+            ->get(['id', 'forklift_id', 'work_date', 'status', 'checked_in_at', 'duration_minutes']);
+
+        $unitStats = [];
+        $sessionsToday = 0;
+        $minutesToday = 0.0;
+
+        foreach ($usageLogs as $log) {
+            $dKey = $log->work_date?->toDateString();
+            $mins = (float) ($log->duration_minutes ?? 0);
+            if ($mins <= 0 && $log->status === ForkliftUsageLog::STATUS_ACTIVE && $log->checked_in_at !== null) {
+                $mins = max(0.0, (float) $log->checked_in_at->diffInMinutes(now()));
+            }
+
+            if ($dKey !== null && isset($days[$dKey])) {
+                $days[$dKey]['sessions']++;
+                $days[$dKey]['operating_hours'] = round($days[$dKey]['operating_hours'] + ($mins / 60.0), 2);
+            }
+
+            if ($dKey === $todayStr) {
+                $sessionsToday++;
+                $minutesToday += $mins;
+            }
+
+            $fid = (int) $log->forklift_id;
+            if (! isset($unitStats[$fid])) {
+                $unitStats[$fid] = [
+                    'code' => $log->forklift?->code ?? "FL-{$fid}",
+                    'name' => $log->forklift?->name ?? '-',
+                    'power_type' => $log->forklift?->power_type ?? 'electric',
+                    'hours' => 0.0,
+                    'sessions' => 0,
+                ];
+            }
+            $unitStats[$fid]['sessions']++;
+            $unitStats[$fid]['hours'] = round($unitStats[$fid]['hours'] + ($mins / 60.0), 2);
+        }
+
+        // 2. Trend charging 7 hari
+        $chargingRows = ForkliftBatteryCharging::query()
+            ->whereDate('work_date', '>=', $startStr)
+            ->whereDate('work_date', '<=', $todayStr)
+            ->selectRaw('work_date, COUNT(*) as aggregate')
+            ->groupBy('work_date')
+            ->get();
+
+        $chargingToday = 0;
+        foreach ($chargingRows as $row) {
+            $dKey = Carbon::parse($row->work_date)->toDateString();
+            $cnt = (int) $row->aggregate;
+            if (isset($days[$dKey])) {
+                $days[$dKey]['charging_sessions'] = $cnt;
+            }
+            if ($dKey === $todayStr) {
+                $chargingToday = $cnt;
+            }
+        }
+
+        // 3. Kepatuhan P2H 7 hari
+        $inspectionRows = ForkliftInspection::query()
+            ->whereDate('work_date', '>=', $startStr)
+            ->whereDate('work_date', '<=', $todayStr)
+            ->selectRaw('work_date, overall_result, COUNT(*) as aggregate')
+            ->groupBy('work_date', 'overall_result')
+            ->get();
+
+        $p2hTotal = 0;
+        $p2hPassed = 0;
+        $p2hWarning = 0;
+        $p2hFailed = 0;
+
+        foreach ($inspectionRows as $row) {
+            $dKey = Carbon::parse($row->work_date)->toDateString();
+            $cnt = (int) $row->aggregate;
+            $p2hTotal += $cnt;
+
+            if ($row->overall_result === ForkliftInspection::RESULT_PASSED) {
+                $p2hPassed += $cnt;
+                if (isset($days[$dKey])) {
+                    $days[$dKey]['p2h_passed'] = $cnt;
+                }
+            } elseif ($row->overall_result === ForkliftInspection::RESULT_PASSED_WITH_WARNING) {
+                $p2hWarning += $cnt;
+                if (isset($days[$dKey])) {
+                    $days[$dKey]['p2h_warning'] = $cnt;
+                }
+            } else {
+                $p2hFailed += $cnt;
+                if (isset($days[$dKey])) {
+                    $days[$dKey]['p2h_failed'] = $cnt;
+                }
+            }
+        }
+
+        usort($unitStats, static fn (array $a, array $b): int => [$b['hours'], $b['sessions']] <=> [$a['hours'], $a['sessions']]);
+        $topUnits = array_slice(array_values($unitStats), 0, 5);
+
+        return [
+            'generated_at' => $plantNow->toIso8601String(),
+            'timezone' => $plantNow->timezoneName,
+            'display_time' => $plantNow->format('M d, Y H:i'),
+            'today' => [
+                'sessions' => $sessionsToday,
+                'operating_hours' => round($minutesToday / 60.0, 1),
+                'charging_sessions' => $chargingToday,
+            ],
+            'p2h_7d' => [
+                'total' => $p2hTotal,
+                'passed' => $p2hPassed,
+                'warning' => $p2hWarning,
+                'failed' => $p2hFailed,
+                'pass_rate' => $p2hTotal > 0 ? round((($p2hPassed + $p2hWarning) / $p2hTotal) * 100, 1) : 0.0,
+            ],
+            'trend_7d' => array_values($days),
+            'top_units_7d' => $topUnits,
+        ];
+    }
+
+    /**
      * @param  array<string, mixed>  $filters
      */
     public function usageHistoryQuery(array $filters): Builder

@@ -1,7 +1,22 @@
 <script setup lang="ts">
 import { Head, Link, router, useForm } from '@inertiajs/vue3';
-import { computed, reactive, ref } from 'vue';
+import { computed, onMounted, onUnmounted, reactive, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
+import {
+    ArcElement,
+    BarElement,
+    CategoryScale,
+    Chart as ChartJS,
+    Filler,
+    Legend,
+    LinearScale,
+    LineElement,
+    PointElement,
+    Tooltip,
+    type ChartData,
+    type ChartOptions,
+} from 'chart.js';
+import { Bar, Doughnut, Line } from 'vue-chartjs';
 import BackButton from '@/Components/BackButton.vue';
 import InputError from '@/Components/InputError.vue';
 import Modal from '@/Components/Modal.vue';
@@ -10,10 +25,58 @@ import AppLayout from '@/Layouts/AppLayout.vue';
 import type { ForkliftLiveSummary, ForkliftLiveUnit, ForkliftPowerType, ForkliftStatus } from '@/types';
 import { hasAnyPermission } from '@/utils/permissions';
 
+ChartJS.register(
+    CategoryScale,
+    LinearScale,
+    PointElement,
+    LineElement,
+    BarElement,
+    ArcElement,
+    Filler,
+    Tooltip,
+    Legend,
+);
+
+interface ForkliftDashboardCharts {
+    generated_at: string;
+    timezone: string;
+    display_time: string;
+    today: {
+        sessions: number;
+        operating_hours: number;
+        charging_sessions: number;
+    };
+    p2h_7d: {
+        total: number;
+        passed: number;
+        warning: number;
+        failed: number;
+        pass_rate: number;
+    };
+    trend_7d: Array<{
+        date: string;
+        label: string;
+        operating_hours: number;
+        sessions: number;
+        charging_sessions: number;
+        p2h_passed: number;
+        p2h_warning: number;
+        p2h_failed: number;
+    }>;
+    top_units_7d: Array<{
+        code: string;
+        name: string;
+        power_type: string;
+        hours: number;
+        sessions: number;
+    }>;
+}
+
 const { t } = useI18n();
 
 const props = defineProps<{
     summary: ForkliftLiveSummary;
+    charts: ForkliftDashboardCharts;
     units: ForkliftLiveUnit[];
     filters: {
         search: string;
@@ -57,9 +120,316 @@ function quickStatusFilter(status: string, onlyOverdue = false) {
     applyFilters();
 }
 
+const autoRefresh = ref(true);
+const refreshing = ref(false);
+const isTvMode = ref(typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('tv') === '1');
+const liveClock = ref(props.charts.display_time);
+
 function refreshLive() {
-    router.reload({ only: ['summary', 'units'] });
+    if (refreshing.value) return;
+    refreshing.value = true;
+    router.reload({
+        only: ['summary', 'charts', 'units'],
+        onFinish: () => {
+            refreshing.value = false;
+        },
+    });
 }
+
+async function toggleTvMode() {
+    isTvMode.value = !isTvMode.value;
+    if (typeof document === 'undefined') return;
+    try {
+        if (isTvMode.value && !document.fullscreenElement) {
+            await document.documentElement.requestFullscreen();
+        } else if (!isTvMode.value && document.fullscreenElement) {
+            await document.exitFullscreen();
+        }
+    } catch {
+        // Fallback tanpa native fullscreen
+    }
+}
+
+function handleFullscreenChange() {
+    if (typeof document !== 'undefined' && !document.fullscreenElement && isTvMode.value) {
+        if (new URLSearchParams(window.location.search).get('tv') !== '1') {
+            isTvMode.value = false;
+        }
+    }
+}
+
+function updateLiveClock() {
+    try {
+        liveClock.value = new Intl.DateTimeFormat('en-US', {
+            timeZone: props.charts.timezone || 'Asia/Jakarta',
+            month: 'short',
+            day: '2-digit',
+            year: 'numeric',
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+            hour12: false,
+        }).format(new Date());
+    } catch {
+        liveClock.value = props.charts.display_time;
+    }
+}
+
+let refreshTimer: ReturnType<typeof setInterval> | null = null;
+let clockTimer: ReturnType<typeof setInterval> | null = null;
+
+onMounted(() => {
+    updateLiveClock();
+    clockTimer = setInterval(updateLiveClock, 1000);
+    document.addEventListener('fullscreenchange', handleFullscreenChange);
+    refreshTimer = setInterval(() => {
+        if (autoRefresh.value && forceTarget.value === null && forceChargingTarget.value === null && !document.hidden) {
+            refreshLive();
+        }
+    }, 30000);
+});
+
+onUnmounted(() => {
+    if (refreshTimer !== null) clearInterval(refreshTimer);
+    if (clockTimer !== null) clearInterval(clockTimer);
+    document.removeEventListener('fullscreenchange', handleFullscreenChange);
+});
+
+const activeFleetTotal = computed(() => Math.max(0, props.summary.fleet.total - props.summary.fleet.inactive));
+const readyUnitsCount = computed(() => props.summary.fleet.available + props.summary.fleet.in_use + props.summary.fleet.charging);
+const availabilityPct = computed(() =>
+    activeFleetTotal.value > 0 ? Math.round((readyUnitsCount.value / activeFleetTotal.value) * 1000) / 10 : 0,
+);
+const utilizationPct = computed(() =>
+    activeFleetTotal.value > 0 ? Math.round((props.summary.fleet.in_use / activeFleetTotal.value) * 1000) / 10 : 0,
+);
+
+const fleetStatusSegments = computed(() => {
+    const f = props.summary.fleet;
+    const total = f.total;
+    const items = [
+        { key: 'available', count: f.available, color: '#15803D', label: t('forklift.kpiAvailable') },
+        { key: 'in_use', count: f.in_use, color: '#24106C', label: t('forklift.kpiInUse') },
+        { key: 'charging', count: f.charging, color: '#0369A1', label: t('forklift.kpiCharging') },
+        { key: 'maintenance', count: f.maintenance, color: '#B91C1C', label: t('forklift.kpiMaintenance') },
+        { key: 'inactive', count: f.inactive, color: '#64748B', label: t('forklift.status_inactive') },
+    ];
+    return items.map((it) => ({
+        ...it,
+        pct: total > 0 ? Math.round((it.count / total) * 100) : 0,
+    }));
+});
+
+const fleetDonutData = computed<ChartData<'doughnut'>>(() => ({
+    labels: fleetStatusSegments.value.map((s) => s.label),
+    datasets: [
+        {
+            data: fleetStatusSegments.value.map((s) => s.count),
+            backgroundColor: fleetStatusSegments.value.map((s) => s.color),
+            borderColor: '#FFFFFF',
+            borderWidth: 3,
+            hoverOffset: 6,
+        },
+    ],
+}));
+
+const fleetDonutOptions = computed<ChartOptions<'doughnut'>>(() => ({
+    responsive: true,
+    maintainAspectRatio: false,
+    cutout: '68%',
+    animation: { animateRotate: true, animateScale: true, duration: 750, easing: 'easeOutQuart' },
+    plugins: {
+        legend: { display: false },
+        tooltip: {
+            backgroundColor: '#17202A',
+            padding: 8,
+            cornerRadius: 8,
+            callbacks: {
+                label: (ctx) => {
+                    const seg = fleetStatusSegments.value[ctx.dataIndex];
+                    return seg ? ` ${seg.label}: ${seg.count} (${seg.pct}%)` : '';
+                },
+            },
+        },
+    },
+    onClick: (_event, elements) => {
+        if (elements.length > 0 && !isTvMode.value) {
+            const seg = fleetStatusSegments.value[elements[0].index];
+            if (seg) {
+                quickStatusFilter(seg.key);
+            }
+        }
+    },
+}));
+
+const usageTrendData = computed<ChartData<'line'>>(() => ({
+    labels: props.charts.trend_7d.map((d) => d.label),
+    datasets: [
+        {
+            label: t('forklift.chartOperatingHours'),
+            data: props.charts.trend_7d.map((d) => d.operating_hours),
+            borderColor: '#24106C',
+            backgroundColor: 'rgba(36, 16, 108, 0.12)',
+            fill: true,
+            tension: 0.35,
+            borderWidth: 3,
+            pointRadius: 4,
+            pointHoverRadius: 6,
+            pointBackgroundColor: '#24106C',
+            pointBorderColor: '#FFFFFF',
+            pointBorderWidth: 2,
+        },
+        {
+            label: t('forklift.chartChargingSessions'),
+            data: props.charts.trend_7d.map((d) => d.charging_sessions),
+            borderColor: '#0369A1',
+            backgroundColor: 'transparent',
+            borderDash: [5, 4],
+            borderWidth: 2,
+            fill: false,
+            tension: 0.3,
+            pointRadius: 3,
+            pointHoverRadius: 5,
+            pointBackgroundColor: '#FFFFFF',
+            pointBorderColor: '#0369A1',
+            pointBorderWidth: 2,
+        },
+    ],
+}));
+
+const usageTrendOptions = computed<ChartOptions<'line'>>(() => ({
+    responsive: true,
+    maintainAspectRatio: false,
+    animation: { duration: 750, easing: 'easeOutQuart' },
+    interaction: { mode: 'index', intersect: false },
+    plugins: {
+        legend: { display: false },
+        tooltip: {
+            backgroundColor: '#17202A',
+            padding: 10,
+            cornerRadius: 8,
+            callbacks: {
+                afterBody: (items) => {
+                    const idx = items[0]?.dataIndex ?? 0;
+                    const row = props.charts.trend_7d[idx];
+                    return row ? `${t('forklift.sessionsUnit')}: ${row.sessions}` : '';
+                },
+            },
+        },
+    },
+    scales: {
+        x: {
+            grid: { display: false },
+            ticks: { color: '#64748B', font: { size: 11 } },
+        },
+        y: {
+            beginAtZero: true,
+            grid: { color: '#D9E2EC' },
+            border: { display: false },
+            ticks: { color: '#64748B', font: { size: 11 } },
+        },
+    },
+}));
+
+const topUnitsData = computed<ChartData<'bar'>>(() => ({
+    labels: props.charts.top_units_7d.map((u) => u.code),
+    datasets: [
+        {
+            label: t('forklift.chartOperatingHours'),
+            data: props.charts.top_units_7d.map((u) => u.hours),
+            backgroundColor: '#24106C',
+            hoverBackgroundColor: '#1B0C52',
+            borderRadius: 6,
+            barThickness: 16,
+            minBarLength: 4,
+        },
+    ],
+}));
+
+const topUnitsOptions = computed<ChartOptions<'bar'>>(() => ({
+    indexAxis: 'y',
+    responsive: true,
+    maintainAspectRatio: false,
+    animation: { duration: 750, easing: 'easeOutQuart' },
+    plugins: {
+        legend: { display: false },
+        tooltip: {
+            backgroundColor: '#17202A',
+            padding: 10,
+            cornerRadius: 8,
+            callbacks: {
+                label: (ctx) => {
+                    const u = props.charts.top_units_7d[ctx.dataIndex];
+                    return u ? ` ${u.name}: ${u.hours} ${t('forklift.operatingHoursUnit')} (${u.sessions} ${t('forklift.sessionsUnit')})` : '';
+                },
+            },
+        },
+    },
+    scales: {
+        x: {
+            beginAtZero: true,
+            grid: { color: '#D9E2EC' },
+            border: { display: false },
+            ticks: { color: '#64748B', font: { size: 10 } },
+        },
+        y: {
+            grid: { display: false },
+            border: { display: false },
+            ticks: { color: '#17202A', font: { size: 11, weight: 600 } },
+        },
+    },
+}));
+
+const p2hChartData = computed<ChartData<'bar'>>(() => ({
+    labels: props.charts.trend_7d.map((d) => d.label),
+    datasets: [
+        {
+            label: t('forklift.p2hPassed'),
+            data: props.charts.trend_7d.map((d) => d.p2h_passed),
+            backgroundColor: '#15803D',
+            borderRadius: 4,
+            stack: 'p2h',
+        },
+        {
+            label: t('forklift.p2hWarning'),
+            data: props.charts.trend_7d.map((d) => d.p2h_warning),
+            backgroundColor: '#B45309',
+            borderRadius: 4,
+            stack: 'p2h',
+        },
+        {
+            label: t('forklift.p2hFailed'),
+            data: props.charts.trend_7d.map((d) => d.p2h_failed),
+            backgroundColor: '#B91C1C',
+            borderRadius: 4,
+            stack: 'p2h',
+        },
+    ],
+}));
+
+const p2hChartOptions = computed<ChartOptions<'bar'>>(() => ({
+    responsive: true,
+    maintainAspectRatio: false,
+    animation: { duration: 750, easing: 'easeOutQuart' },
+    plugins: {
+        legend: { display: false },
+        tooltip: { backgroundColor: '#17202A', padding: 8, cornerRadius: 8 },
+    },
+    scales: {
+        x: {
+            stacked: true,
+            grid: { display: false },
+            ticks: { color: '#64748B', font: { size: 10 } },
+        },
+        y: {
+            stacked: true,
+            beginAtZero: true,
+            grid: { color: '#D9E2EC' },
+            border: { display: false },
+            ticks: { precision: 0, color: '#64748B', font: { size: 10 } },
+        },
+    },
+}));
 
 const forceTarget = ref<ForkliftLiveUnit | null>(null);
 const forceForm = useForm({
@@ -131,37 +501,214 @@ const hasSioAlerts = computed(
 
 <template>
     <Head :title="t('forklift.operationsTitle')" />
-    <AppLayout>
-        <div class="mb-4 flex flex-wrap items-center justify-between gap-2">
-            <BackButton :href="route('forklift-data')" />
-            <div class="flex flex-wrap gap-2">
-                <Link :href="route('forklift-charging.index')" class="rounded-lg border border-borderline px-3 py-2 text-xs font-semibold text-ink-primary hover:bg-surface">
-                    {{ t('forklift.tileCharging') }}
-                </Link>
-                <Link :href="route('forklift-history.index')" class="rounded-lg border border-borderline px-3 py-2 text-xs font-semibold text-ink-primary hover:bg-surface">
-                    {{ t('forklift.tileHistory') }}
-                </Link>
-                <Link :href="route('forklift-maintenance.index')" class="rounded-lg border border-borderline px-3 py-2 text-xs font-semibold text-ink-primary hover:bg-surface">
-                    {{ t('forklift.tileMaintenance') }}
-                </Link>
-            </div>
-        </div>
+    <component :is="isTvMode ? 'div' : AppLayout" :class="isTvMode ? 'flex h-screen w-screen flex-col overflow-hidden bg-background p-4' : ''">
+        <div :class="isTvMode ? 'flex min-h-0 flex-1 flex-col gap-4' : 'w-full space-y-5'">
+            <!-- Header Bar -->
+            <div class="flex flex-none flex-col gap-3 rounded-xl border border-borderline bg-surface px-5 py-4 shadow-sm lg:flex-row lg:items-center lg:justify-between">
+                <div class="flex flex-wrap items-center gap-3">
+                    <BackButton v-if="!isTvMode" :href="route('forklift-data')" />
+                    <img v-else src="/images/logo-mark.png" alt="Geum Cheon" class="h-8 w-8 rounded-md object-contain" />
+                    <div>
+                        <h1 :class="isTvMode ? 'text-2xl xl:text-3xl' : 'text-xl sm:text-2xl'" class="font-bold tracking-tight text-ink-primary">
+                            {{ t('forklift.operationsTitle') }}
+                        </h1>
+                        <p v-if="!isTvMode" class="text-xs text-ink-secondary">{{ t('forklift.operationsSubtitle') }}</p>
+                    </div>
+                </div>
 
-        <div class="mb-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-            <div>
-                <h1 class="text-2xl font-bold tracking-tight text-ink-primary">{{ t('forklift.operationsTitle') }}</h1>
-                <p class="mt-1 text-sm text-ink-secondary">{{ t('forklift.operationsSubtitle') }}</p>
-            </div>
-            <button
-                type="button"
-                class="inline-flex min-h-[44px] items-center justify-center rounded-lg border border-borderline bg-surface px-4 py-2 text-sm font-semibold text-ink-primary shadow-sm transition hover:bg-background"
-                @click="refreshLive"
-            >
-                {{ t('forklift.refreshLive') }}
-            </button>
-        </div>
+                <div class="flex flex-wrap items-center gap-2">
+                    <template v-if="!isTvMode">
+                        <Link :href="route('forklift-charging.index')" class="rounded-lg border border-borderline px-2.5 py-1.5 text-xs font-semibold text-ink-primary hover:bg-background">
+                            {{ t('forklift.tileCharging') }}
+                        </Link>
+                        <Link :href="route('forklift-history.index')" class="rounded-lg border border-borderline px-2.5 py-1.5 text-xs font-semibold text-ink-primary hover:bg-background">
+                            {{ t('forklift.tileHistory') }}
+                        </Link>
+                        <Link :href="route('forklift-maintenance.index')" class="rounded-lg border border-borderline px-2.5 py-1.5 text-xs font-semibold text-ink-primary hover:bg-background">
+                            {{ t('forklift.tileMaintenance') }}
+                        </Link>
+                    </template>
 
-        <div class="mb-6 grid gap-3 sm:grid-cols-4 lg:grid-cols-7">
+                    <button
+                        type="button"
+                        :class="
+                            autoRefresh
+                                ? 'border-success/30 bg-success/10 text-success-ink'
+                                : 'border-borderline bg-background text-ink-secondary'
+                        "
+                        class="inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition"
+                        @click="autoRefresh = !autoRefresh"
+                    >
+                        <span :class="autoRefresh ? 'bg-success' : 'bg-ink-secondary'" class="h-1.5 w-1.5 rounded-full" />
+                        {{ autoRefresh ? t('forklift.autoRefreshOn') : t('forklift.autoRefreshOff') }}
+                    </button>
+
+                    <button
+                        type="button"
+                        :disabled="refreshing"
+                        class="inline-flex items-center gap-1.5 rounded-lg border border-borderline bg-surface px-2.5 py-1.5 text-xs font-semibold tabular-nums text-ink-primary transition hover:bg-background disabled:opacity-50"
+                        @click="refreshLive"
+                    >
+                        <svg :class="refreshing ? 'animate-spin' : ''" class="h-3.5 w-3.5 text-primary" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0l3.181 3.183a8.25 8.25 0 0013.803-3.7M4.031 9.865a8.25 8.25 0 0113.803-3.7l3.181 3.182m0-4.991v4.99" />
+                        </svg>
+                        <span class="hidden sm:inline">{{ liveClock }}</span>
+                    </button>
+
+                    <button
+                        type="button"
+                        :class="
+                            isTvMode
+                                ? 'bg-primary text-white hover:bg-primary-hover'
+                                : 'border border-borderline bg-surface text-ink-primary hover:bg-background'
+                        "
+                        class="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition"
+                        @click="toggleTvMode"
+                    >
+                        {{ isTvMode ? t('forklift.exitTvMode') : t('forklift.tvMode') }}
+                    </button>
+                </div>
+            </div>
+
+            <!-- Row 1: 4 Executive KPI Cards -->
+            <div :class="isTvMode ? 'flex-none gap-4' : 'gap-4'" class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4">
+                <!-- KPI 1: Fleet Availability -->
+                <div class="rounded-xl border border-borderline border-t-4 border-t-success bg-surface p-5 shadow-sm">
+                    <p class="text-xs font-semibold uppercase tracking-wider text-ink-secondary">{{ t('forklift.kpiAvailability') }}</p>
+                    <div class="mt-2 flex items-baseline gap-2">
+                        <span class="text-3xl font-bold tabular-nums text-ink-primary">{{ availabilityPct.toFixed(1) }}%</span>
+                        <span class="text-xs text-ink-secondary">{{ readyUnitsCount }} / {{ activeFleetTotal }} {{ t('forklift.readyUnits') }}</span>
+                    </div>
+                    <div class="mt-3 h-2 w-full overflow-hidden rounded-full bg-background">
+                        <div class="h-full rounded-full bg-success transition-all duration-700" :style="{ width: `${Math.min(100, availabilityPct)}%` }" />
+                    </div>
+                </div>
+
+                <!-- KPI 2: Fleet Utilization -->
+                <div class="rounded-xl border border-borderline border-t-4 border-t-primary bg-surface p-5 shadow-sm">
+                    <p class="text-xs font-semibold uppercase tracking-wider text-ink-secondary">{{ t('forklift.kpiUtilization') }}</p>
+                    <div class="mt-2 flex items-baseline gap-2">
+                        <span class="text-3xl font-bold tabular-nums text-ink-primary">{{ utilizationPct.toFixed(1) }}%</span>
+                        <span class="text-xs text-ink-secondary">{{ summary.fleet.in_use }} {{ t('forklift.activeSessionsCount') }}</span>
+                    </div>
+                    <div class="mt-3 h-2 w-full overflow-hidden rounded-full bg-background">
+                        <div class="h-full rounded-full bg-primary transition-all duration-700" :style="{ width: `${Math.min(100, utilizationPct)}%` }" />
+                    </div>
+                </div>
+
+                <!-- KPI 3: P2H Pass Rate (7d) -->
+                <div class="rounded-xl border border-borderline border-t-4 border-t-info bg-surface p-5 shadow-sm">
+                    <p class="text-xs font-semibold uppercase tracking-wider text-ink-secondary">{{ t('forklift.kpiP2hPassRate') }}</p>
+                    <div class="mt-2 flex items-baseline gap-2">
+                        <span class="text-3xl font-bold tabular-nums text-ink-primary">
+                            {{ charts.p2h_7d.total > 0 ? `${charts.p2h_7d.pass_rate.toFixed(1)}%` : '—' }}
+                        </span>
+                        <span class="text-xs text-ink-secondary">{{ charts.p2h_7d.total }} {{ t('forklift.p2hInspectionsCount') }}</span>
+                    </div>
+                    <div class="mt-3 h-2 w-full overflow-hidden rounded-full bg-background">
+                        <div
+                            class="h-full rounded-full bg-info transition-all duration-700"
+                            :style="{ width: `${charts.p2h_7d.total > 0 ? Math.min(100, charts.p2h_7d.pass_rate) : 0}%` }"
+                        />
+                    </div>
+                </div>
+
+                <!-- KPI 4: Operations & Charging Today -->
+                <div class="rounded-xl border border-borderline border-t-4 border-t-warning bg-surface p-5 shadow-sm">
+                    <p class="text-xs font-semibold uppercase tracking-wider text-ink-secondary">{{ t('forklift.kpiTodayActivity') }}</p>
+                    <div class="mt-2 flex items-baseline gap-2">
+                        <span class="text-3xl font-bold tabular-nums text-ink-primary">{{ charts.today.operating_hours.toFixed(1) }}</span>
+                        <span class="text-xs font-medium text-ink-secondary">{{ t('forklift.operatingHoursUnit') }}</span>
+                    </div>
+                    <div class="mt-3 flex items-center justify-between text-xs text-ink-secondary">
+                        <span><strong class="tabular-nums text-ink-primary">{{ charts.today.sessions }}</strong> {{ t('forklift.sessionsUnit') }}</span>
+                        <span><strong class="tabular-nums text-info">{{ charts.today.charging_sessions }}</strong> {{ t('forklift.chargingSessionsUnit') }}</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Row 2: 7-Day Trend (Line) + Live Fleet Status (Doughnut) -->
+            <div :class="isTvMode ? 'min-h-0 flex-1 gap-4' : 'gap-4'" class="grid grid-cols-1 lg:grid-cols-12">
+                <div class="flex min-h-0 flex-col rounded-xl border border-borderline bg-surface p-5 shadow-sm lg:col-span-7">
+                    <div class="flex flex-none flex-wrap items-center justify-between gap-2">
+                        <h2 class="text-sm font-bold uppercase tracking-wider text-ink-primary">{{ t('forklift.chartUsageTrendTitle') }}</h2>
+                        <div class="flex items-center gap-4 text-xs text-ink-secondary">
+                            <span class="inline-flex items-center gap-1.5">
+                                <span class="h-0.5 w-4 rounded bg-primary" />
+                                {{ t('forklift.chartOperatingHours') }}
+                            </span>
+                            <span class="inline-flex items-center gap-1.5">
+                                <span class="h-0.5 w-4 border-t-2 border-dashed border-info" />
+                                {{ t('forklift.chartChargingSessions') }}
+                            </span>
+                        </div>
+                    </div>
+                    <div :class="isTvMode ? 'mt-3 min-h-0 flex-1' : 'mt-4 h-56'" class="relative w-full">
+                        <Line :data="usageTrendData" :options="usageTrendOptions" />
+                    </div>
+                </div>
+
+                <div class="flex min-h-0 flex-col justify-between rounded-xl border border-borderline bg-surface p-5 shadow-sm lg:col-span-5">
+                    <h2 class="text-sm font-bold uppercase tracking-wider text-ink-primary">{{ t('forklift.chartFleetStatusTitle') }}</h2>
+                    <div class="my-3 flex flex-col items-center justify-around gap-4 sm:flex-row">
+                        <div class="relative h-40 w-40">
+                            <Doughnut :data="fleetDonutData" :options="fleetDonutOptions" />
+                            <div class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
+                                <span class="text-3xl font-bold tabular-nums text-ink-primary">{{ summary.fleet.total }}</span>
+                                <span class="text-xs text-ink-secondary">{{ t('forklift.kpiTotal') }}</span>
+                            </div>
+                        </div>
+                        <div class="w-full space-y-1.5 sm:w-48">
+                            <button
+                                v-for="seg in fleetStatusSegments"
+                                :key="seg.key"
+                                type="button"
+                                class="flex w-full items-center justify-between rounded-lg px-2 py-1 text-left text-xs transition hover:bg-background"
+                                @click="!isTvMode && quickStatusFilter(seg.key)"
+                            >
+                                <span class="inline-flex items-center gap-2 font-medium text-ink-primary">
+                                    <span class="h-2.5 w-2.5 rounded-full" :style="{ backgroundColor: seg.color }" />
+                                    {{ seg.label }}
+                                </span>
+                                <span class="font-semibold tabular-nums text-ink-primary">
+                                    {{ seg.count }} <span class="font-normal text-ink-secondary">({{ seg.pct }}%)</span>
+                                </span>
+                            </button>
+                        </div>
+                    </div>
+                    <p v-if="!isTvMode" class="text-[11px] text-ink-secondary">{{ t('forklift.chartFleetStatusHint') }}</p>
+                </div>
+            </div>
+
+            <!-- Row 3: Top 5 Active Forklifts (7d) + P2H Safety Compliance (7d) -->
+            <div :class="isTvMode ? 'min-h-0 flex-1 gap-4' : 'gap-4'" class="grid grid-cols-1 lg:grid-cols-12">
+                <div class="flex min-h-0 flex-col rounded-xl border border-borderline bg-surface p-5 shadow-sm lg:col-span-6">
+                    <h2 class="flex-none text-sm font-bold uppercase tracking-wider text-ink-primary">{{ t('forklift.chartTopUnitsTitle') }}</h2>
+                    <div v-if="charts.top_units_7d.length === 0" class="flex flex-1 items-center justify-center py-8 text-xs text-ink-secondary">
+                        {{ t('forklift.noUsageData7d') }}
+                    </div>
+                    <div v-else :class="isTvMode ? 'mt-3 min-h-0 flex-1' : 'mt-4 h-48'" class="relative w-full">
+                        <Bar :data="topUnitsData" :options="topUnitsOptions" />
+                    </div>
+                </div>
+
+                <div class="flex min-h-0 flex-col rounded-xl border border-borderline bg-surface p-5 shadow-sm lg:col-span-6">
+                    <div class="flex flex-none flex-wrap items-center justify-between gap-2">
+                        <h2 class="text-sm font-bold uppercase tracking-wider text-ink-primary">{{ t('forklift.chartP2hTitle') }}</h2>
+                        <div class="flex items-center gap-3 text-xs text-ink-secondary">
+                            <span class="inline-flex items-center gap-1"><span class="h-2.5 w-2.5 rounded-sm bg-success" /> {{ t('forklift.p2hPassed') }}</span>
+                            <span class="inline-flex items-center gap-1"><span class="h-2.5 w-2.5 rounded-sm bg-warning" /> {{ t('forklift.p2hWarning') }}</span>
+                            <span class="inline-flex items-center gap-1"><span class="h-2.5 w-2.5 rounded-sm bg-danger" /> {{ t('forklift.p2hFailed') }}</span>
+                        </div>
+                    </div>
+                    <div :class="isTvMode ? 'mt-3 min-h-0 flex-1' : 'mt-4 h-48'" class="relative w-full">
+                        <Bar :data="p2hChartData" :options="p2hChartOptions" />
+                    </div>
+                </div>
+            </div>
+
+            <template v-if="!isTvMode">
+            <div class="grid gap-3 sm:grid-cols-4 lg:grid-cols-7">
             <button type="button" class="rounded-xl border border-borderline bg-surface p-4 text-left shadow-sm transition hover:border-primary" @click="quickStatusFilter('')">
                 <div class="text-xs font-semibold uppercase text-ink-secondary">{{ t('forklift.kpiTotal') }}</div>
                 <div class="mt-1 text-2xl font-bold text-ink-primary">{{ summary.fleet.total }}</div>
@@ -458,5 +1005,7 @@ const hasSioAlerts = computed(
                 </div>
             </form>
         </Modal>
-    </AppLayout>
+            </template>
+        </div>
+    </component>
 </template>

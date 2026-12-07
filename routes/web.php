@@ -21,6 +21,7 @@ use App\Http\Controllers\LocationController;
 use App\Http\Controllers\LocationSetupController;
 use App\Http\Controllers\MachineController;
 use App\Http\Controllers\MachineCycleTimeController;
+use App\Http\Controllers\ManufacturingDashboardController;
 use App\Http\Controllers\MaterialIssueController;
 use App\Http\Controllers\PartController;
 use App\Http\Controllers\PartPriceController;
@@ -200,6 +201,9 @@ Route::middleware(['auth'])->group(function () {
 
     // Stock (simple per-part ledger)
     Route::get('stocks', [PartStockController::class, 'index'])->name('stocks.index');
+
+    // Manufacturing Dashboard (Monitoring Produksi Real-Time)
+    Route::get('manufacturing-dashboard', [ManufacturingDashboardController::class, 'index'])->name('manufacturing-dashboard.index');
 
     // Production Plan (papan harian; sumber WO)
     Route::get('production-plans', [ProductionPlanController::class, 'index'])->name('production-plans.index');

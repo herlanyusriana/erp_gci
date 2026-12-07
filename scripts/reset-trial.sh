@@ -75,20 +75,76 @@ fi
 
 # --- Helper -----------------------------------------------------------------
 
-# Jalankan `php artisan` sebagai pemilik file aplikasi.
-artisan() {
+# Jalankan perintah sebagai pemilik file aplikasi (www-data) bila skrip dipanggil root.
+run_as_app() {
     if [[ "$(id -u)" -eq 0 && "$APP_USER" != "root" ]]; then
-        sudo -u "$APP_USER" php "$APP_DIR/artisan" "$@"
+        sudo -u "$APP_USER" "$@"
     else
-        php "$APP_DIR/artisan" "$@"
+        "$@"
     fi
 }
 
-# Sama seperti artisan(), tapi mengubah kegagalan koneksi DB menjadi pesan yang
-# bisa ditindaklanjuti alih-alih stack trace Laravel.
-artisan_checked() {
+# Jalankan `php artisan` sebagai pemilik file aplikasi.
+artisan() {
+    run_as_app php "$APP_DIR/artisan" "$@"
+}
+
+# Jalankan skrip PHP bootstrap Laravel langsung tanpa PsySH/tinker supaya tidak
+# gagal menulis ke $HOME/.config/psysh saat dijalankan lewat `sudo -u www-data`.
+laravel_query() {
+    local action="$1"
+    shift
+    run_as_app php -r '
+        [$appDir, $action] = [$argv[1], $argv[2]];
+        require $appDir."/vendor/autoload.php";
+        $app = require $appDir."/bootstrap/app.php";
+        $app->make(\Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+
+        if ($action === "database") {
+            echo (string) config("database.connections.".config("database.default").".database");
+            exit(0);
+        }
+
+        if ($action === "verify") {
+            $rest = array_slice($argv, 3);
+            $sep = array_search("--", $rest, true);
+            $groups = [
+                ["tables" => $sep === false ? $rest : array_slice($rest, 0, $sep), "sum" => true],
+                ["tables" => $sep === false ? [] : array_slice($rest, $sep + 1), "sum" => false],
+            ];
+            $countOf = fn (string $t): int => \Illuminate\Support\Facades\Schema::hasTable($t)
+                ? (int) \Illuminate\Support\Facades\DB::table($t)->count()
+                : 0;
+
+            foreach ($groups as $idx => $group) {
+                if ($idx === 1) {
+                    echo "  --- MASTER (harus tetap) ---\n";
+                }
+                $rows = 0;
+                foreach ($group["tables"] as $t) {
+                    $n = $countOf($t);
+                    $rows += $n;
+                    echo "  ".str_pad($t, 32).$n."\n";
+                }
+                if ($group["sum"]) {
+                    echo "  ".str_pad("TOTAL transaksi", 32).$rows."\n";
+                }
+            }
+            exit(0);
+        }
+
+        fwrite(STDERR, "Aksi tidak dikenal: {$action}\n");
+        exit(2);
+    ' -- "$APP_DIR" "$action" "$@"
+}
+
+# Jalankan perintah dan ubah kegagalan koneksi DB menjadi pesan yang bisa
+# ditindaklanjuti alih-alih stack trace Laravel.
+checked_run() {
+    local label="$1"
+    shift
     local out status=0
-    out="$(artisan "$@" 2>&1)" || status=$?
+    out="$("$@" 2>&1)" || status=$?
 
     if [[ "$status" -ne 0 ]]; then
         # Stack trace Laravel panjang; cukup ekor output untuk konteks.
@@ -99,10 +155,14 @@ artisan_checked() {
             fail 'Uji cepat: psql -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USERNAME" -d "$DB_DATABASE" -c "select 1"'
         fi
 
-        die "Perintah 'artisan $*' gagal (exit $status)."
+        die "Perintah '${label}' gagal (exit $status)."
     fi
 
     printf '%s\n' "$out"
+}
+
+artisan_checked() {
+    checked_run "artisan $*" artisan "$@"
 }
 
 # Baca nilai dari .env tanpa mengeksekusinya (jangan `source .env`).
@@ -140,14 +200,13 @@ restore_services_on_exit() {
 }
 trap restore_services_on_exit EXIT
 
-# Hitung baris langsung lewat psql. `artisan tinker` tidak dipakai karena psysh
-# menulis config ke $HOME/.config/psysh, yang gagal saat skrip jalan sebagai
-# www-data (HOME=/var/www tidak writable) — verifikasi jadi gagal padahal reset
-# sukses.
+# Hitung baris langsung lewat psql, atau fallback PHP Laravel tanpa PsySH.
 verify_counts() {
     local transaction_tables=(purchase_orders incoming_arrivals incoming_receives
-        part_stocks work_orders production_results material_issues picking_lists deliveries)
-    local master_tables=(parts suppliers customers users)
+        part_stocks work_orders production_results material_issues material_issue_fifo_overrides
+        picking_lists deliveries forklift_inspections forklift_usage_logs
+        forklift_maintenance_logs forklift_battery_chargings)
+    local master_tables=(parts suppliers customers forklifts forklift_operators users)
 
     if [[ "$DB_CONNECTION" == "pgsql" ]] && command -v psql >/dev/null && [[ -n "$DB_PASSWORD" ]]; then
         local sql="" table
@@ -175,7 +234,7 @@ verify_counts() {
                     log "  --- MASTER (harus tetap) ---"
                     continue
                 fi
-                printf '  %-24s %s\n' "$label" "${value:-}"
+                printf '  %-32s %s\n' "$label" "${value:-}"
             done <<<"$out"
 
             return 0
@@ -185,20 +244,7 @@ verify_counts() {
         return 1
     fi
 
-    # Fallback: tinker dengan HOME yang writable, untuk DB non-pgsql.
-    XDG_CONFIG_HOME="${TMPDIR:-/tmp}" HOME="${TMPDIR:-/tmp}" artisan tinker --execute '
-$rows = 0;
-foreach (["purchase_orders","incoming_arrivals","incoming_receives","part_stocks","work_orders","production_results","material_issues","picking_lists","deliveries"] as $t) {
-    $n = \Illuminate\Support\Facades\DB::table($t)->count();
-    $rows += $n;
-    echo "  ".str_pad($t, 24).$n."\n";
-}
-echo "  ".str_pad("TOTAL transaksi", 24).$rows."\n";
-echo "  --- MASTER (harus tetap) ---\n";
-foreach (["parts","suppliers","customers","users"] as $t) {
-    echo "  ".str_pad($t, 24).\Illuminate\Support\Facades\DB::table($t)->count()."\n";
-}
-'
+    laravel_query verify "${transaction_tables[@]}" -- "${master_tables[@]}"
 }
 
 # Database yang benar-benar dipakai Laravel. Bisa berbeda dari .env bila
@@ -206,8 +252,7 @@ foreach (["parts","suppliers","customers","users"] as $t) {
 # dipakai backup, truncate, dan verifikasi.
 resolved_database() {
     local out
-    out="$(XDG_CONFIG_HOME="${TMPDIR:-/tmp}" HOME="${TMPDIR:-/tmp}" artisan_checked tinker --execute \
-        'echo config("database.connections.".config("database.default").".database");')"
+    out="$(checked_run "laravel config:database" laravel_query database)"
 
     printf '%s\n' "$out" | grep -v '^[[:space:]]*$' | tail -n1 | tr -d '[:space:]' || true
 }
@@ -313,8 +358,8 @@ printf '%s' "$C_RED$C_BOLD"
 log "PERINGATAN: langkah berikut MENGHAPUS PERMANEN data transaksi:"
 log "  Database: $RESOLVED_DB (APP_ENV=${APP_ENV:-tidak diset})"
 log "  - PO, kedatangan, penerimaan, stok (part_stocks), WO, produksi,"
-log "  - issue material, picking list, pengiriman, serta sesi/cache/job."
-log "Master (parts, supplier, customer, BOM, mesin, user, harga) TETAP."
+log "  - issue material, picking list, pengiriman, transaksi forklift, serta sesi/cache/job."
+log "Master (parts, supplier, customer, BOM, mesin, forklift/operator, user, harga) TETAP."
 log "Penomoran PK/DO/WO/MI akan mulai lagi dari 0001."
 printf '%s' "$C_RESET"
 log ""

@@ -432,7 +432,9 @@ export default {
             "category": "Kategori",
             "reason": "Alasan",
             "timeRange": "Waktu",
-            "operator": "Operator"
+            "operator": "Operator",
+            "tvMode": "Mode TV",
+            "exitTvMode": "Keluar TV"
         }
     },
     "en": {
@@ -868,7 +870,9 @@ export default {
             "category": "Category",
             "reason": "Reason",
             "timeRange": "Time",
-            "operator": "Operator"
+            "operator": "Operator",
+            "tvMode": "TV Mode",
+            "exitTvMode": "Exit TV"
         }
     },
     "ko": {
@@ -1304,7 +1308,9 @@ export default {
             "category": "구분",
             "reason": "사유",
             "timeRange": "시간",
-            "operator": "작업자"
+            "operator": "작업자",
+            "tvMode": "TV 모드",
+            "exitTvMode": "TV 종료"
         }
     }
 };

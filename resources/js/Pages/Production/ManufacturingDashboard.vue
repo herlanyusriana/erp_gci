@@ -153,6 +153,8 @@ const selectedDate = ref(props.dashboard.meta.date);
 const selectedShift = ref<'1' | '2' | '3' | 'all'>(props.dashboard.meta.shift);
 const autoRefresh = ref(true);
 const refreshing = ref(false);
+const isTvMode = ref(typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('tv') === '1');
+const liveClock = ref(props.dashboard.meta.display_time);
 
 const activeModal = ref<'machines' | 'reject' | 'downtime' | null>(null);
 const machineStatusFilter = ref<'all' | 'running' | 'idle' | 'stopped'>('all');
@@ -162,14 +164,62 @@ watch(
     (meta) => {
         selectedDate.value = meta.date;
         selectedShift.value = meta.shift;
+        liveClock.value = meta.display_time;
     },
 );
 
+const toggleTvMode = async () => {
+    isTvMode.value = !isTvMode.value;
+    if (typeof document === 'undefined') {
+        return;
+    }
+    try {
+        if (isTvMode.value && !document.fullscreenElement) {
+            await document.documentElement.requestFullscreen();
+        } else if (!isTvMode.value && document.fullscreenElement) {
+            await document.exitFullscreen();
+        }
+    } catch {
+        // Fallback tanpa native fullscreen bila diblokir browser
+    }
+};
+
+const handleFullscreenChange = () => {
+    if (typeof document !== 'undefined' && !document.fullscreenElement && isTvMode.value) {
+        const hasTvParam = new URLSearchParams(window.location.search).get('tv') === '1';
+        if (!hasTvParam) {
+            isTvMode.value = false;
+        }
+    }
+};
+
+const updateLiveClock = () => {
+    try {
+        const now = new Date();
+        liveClock.value = new Intl.DateTimeFormat('en-US', {
+            timeZone: props.dashboard.meta.timezone || 'Asia/Jakarta',
+            month: 'short',
+            day: '2-digit',
+            year: 'numeric',
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+            hour12: false,
+        }).format(now);
+    } catch {
+        liveClock.value = props.dashboard.meta.display_time;
+    }
+};
+
 const applyFilter = (date = selectedDate.value, shift = selectedShift.value) => {
     refreshing.value = true;
+    const params: Record<string, string> = { date, shift };
+    if (isTvMode.value) {
+        params.tv = '1';
+    }
     router.get(
         route('manufacturing-dashboard.index'),
-        { date, shift },
+        params,
         {
             preserveState: true,
             preserveScroll: true,
@@ -195,8 +245,13 @@ const manualRefresh = () => {
 };
 
 let refreshTimer: ReturnType<typeof setInterval> | null = null;
+let clockTimer: ReturnType<typeof setInterval> | null = null;
 
 onMounted(() => {
+    updateLiveClock();
+    clockTimer = setInterval(updateLiveClock, 1000);
+    document.addEventListener('fullscreenchange', handleFullscreenChange);
+
     refreshTimer = setInterval(() => {
         if (autoRefresh.value && activeModal.value === null && !document.hidden) {
             manualRefresh();
@@ -208,6 +263,10 @@ onUnmounted(() => {
     if (refreshTimer !== null) {
         clearInterval(refreshTimer);
     }
+    if (clockTimer !== null) {
+        clearInterval(clockTimer);
+    }
+    document.removeEventListener('fullscreenchange', handleFullscreenChange);
 });
 
 const fmtNumber = (val: number) =>
@@ -553,24 +612,26 @@ const statusBadgeClass = (status: 'running' | 'idle' | 'stopped') => {
 
 <template>
     <Head :title="t('production.mfgDashboard.title')" />
-    <AppLayout>
-        <div class="mx-auto max-w-7xl space-y-5">
+    <component :is="isTvMode ? 'div' : AppLayout" :class="isTvMode ? 'flex h-screen w-screen flex-col overflow-hidden bg-background p-4' : ''">
+        <div :class="isTvMode ? 'flex min-h-0 flex-1 flex-col gap-4' : 'w-full space-y-5'">
             <!-- Header Bar (tanpa sidebar) -->
-            <div class="flex flex-col gap-4 rounded-xl border border-borderline bg-surface px-5 py-4 shadow-sm lg:flex-row lg:items-center lg:justify-between">
-                <div class="space-y-1">
-                    <div class="flex items-center gap-3">
-                        <BackButton :href="route('launcher')" />
-                        <span
-                            v-if="props.dashboard.meta.is_live_shift"
-                            class="inline-flex items-center gap-1.5 rounded-full border border-success/30 bg-success/10 px-2.5 py-0.5 text-[11px] font-semibold text-success-ink"
-                        >
-                            <span class="h-1.5 w-1.5 rounded-full bg-success" />
-                            {{ t('production.mfgDashboard.liveShift', { shift: props.dashboard.meta.current_shift }) }}
-                        </span>
-                    </div>
-                    <h1 class="text-xl font-bold tracking-tight text-ink-primary sm:text-2xl">
+            <div
+                :class="isTvMode ? 'px-5 py-3' : 'px-5 py-4'"
+                class="flex flex-none flex-col gap-3 rounded-xl border border-borderline bg-surface shadow-sm lg:flex-row lg:items-center lg:justify-between"
+            >
+                <div class="flex flex-wrap items-center gap-3">
+                    <BackButton v-if="!isTvMode" :href="route('launcher')" />
+                    <img v-else src="/images/logo-mark.png" alt="Geum Cheon" class="h-8 w-8 rounded-md object-contain" />
+                    <h1 :class="isTvMode ? 'text-2xl xl:text-3xl' : 'text-xl sm:text-2xl'" class="font-bold tracking-tight text-ink-primary">
                         {{ t('production.mfgDashboard.title') }}
                     </h1>
+                    <span
+                        v-if="props.dashboard.meta.is_live_shift"
+                        class="inline-flex items-center gap-1.5 rounded-full border border-success/30 bg-success/10 px-2.5 py-0.5 text-xs font-semibold text-success-ink"
+                    >
+                        <span class="h-1.5 w-1.5 rounded-full bg-success" />
+                        {{ t('production.mfgDashboard.liveShift', { shift: props.dashboard.meta.current_shift }) }}
+                    </span>
                 </div>
 
                 <div class="flex flex-wrap items-center gap-2.5">
@@ -620,23 +681,43 @@ const statusBadgeClass = (status: 'running' | 'idle' | 'stopped') => {
                         {{ autoRefresh ? t('production.mfgDashboard.autoRefreshOn') : t('production.mfgDashboard.autoRefreshOff') }}
                     </button>
 
-                    <!-- Manual Refresh -->
+                    <!-- Manual Refresh & Live Clock -->
                     <button
                         type="button"
                         :disabled="refreshing"
-                        class="inline-flex items-center gap-1.5 rounded-lg border border-borderline bg-surface px-2.5 py-1.5 text-xs font-semibold text-ink-primary transition hover:bg-background disabled:opacity-50"
+                        class="inline-flex items-center gap-1.5 rounded-lg border border-borderline bg-surface px-2.5 py-1.5 text-xs font-semibold tabular-nums text-ink-primary transition hover:bg-background disabled:opacity-50"
                         @click="manualRefresh"
                     >
                         <svg :class="refreshing ? 'animate-spin' : ''" class="h-3.5 w-3.5 text-primary" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                             <path stroke-linecap="round" stroke-linejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0l3.181 3.183a8.25 8.25 0 0013.803-3.7M4.031 9.865a8.25 8.25 0 0113.803-3.7l3.181 3.182m0-4.991v4.99" />
                         </svg>
-                        <span class="hidden sm:inline">{{ props.dashboard.meta.display_time }}</span>
+                        <span class="hidden sm:inline">{{ liveClock }}</span>
+                    </button>
+
+                    <!-- TV Fullscreen Toggle -->
+                    <button
+                        type="button"
+                        :class="
+                            isTvMode
+                                ? 'bg-primary text-white hover:bg-primary-hover'
+                                : 'border border-borderline bg-surface text-ink-primary hover:bg-background'
+                        "
+                        class="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition"
+                        @click="toggleTvMode"
+                    >
+                        <svg v-if="!isTvMode" class="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M3.75 3.75v4.5m0-4.5h4.5m-4.5 0L9 9M3.75 20.25v-4.5m0 4.5h4.5m-4.5 0L9 15M20.25 3.75h-4.5m4.5 0v4.5m0-4.5L15 9m5.25 11.25h-4.5m4.5 0v-4.5m0 4.5L15 15" />
+                        </svg>
+                        <svg v-else class="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M9 9V4.5M9 9H4.5M9 9L3.75 3.75M9 15v4.5M9 15H4.5M9 15l-5.25 5.25M15 9h4.5M15 9V4.5M15 9l5.25-5.25M15 15h4.5M15 15v4.5m0-4.5l5.25 5.25" />
+                        </svg>
+                        {{ isTvMode ? t('production.mfgDashboard.exitTvMode') : t('production.mfgDashboard.tvMode') }}
                     </button>
                 </div>
             </div>
 
             <!-- Row 1: 4 KPI Cards -->
-            <div class="grid grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-4">
+            <div :class="isTvMode ? 'flex-none gap-4' : 'gap-5'" class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4">
                 <!-- KPI 1: Production Output -->
                 <div class="rounded-xl border border-borderline border-t-4 border-t-primary bg-surface p-5 shadow-sm">
                     <p class="text-xs font-semibold uppercase tracking-wider text-ink-secondary">
@@ -763,10 +844,10 @@ const statusBadgeClass = (status: 'running' | 'idle' | 'stopped') => {
             </div>
 
             <!-- Row 2: Production Overview (Chart.js Line) + Machine Status (Chart.js Doughnut) -->
-            <div class="grid grid-cols-1 gap-5 lg:grid-cols-12">
+            <div :class="isTvMode ? 'min-h-0 flex-1 gap-4' : 'gap-5'" class="grid grid-cols-1 lg:grid-cols-12">
                 <!-- Production Overview -->
-                <div class="rounded-xl border border-borderline bg-surface p-5 shadow-sm lg:col-span-7">
-                    <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex min-h-0 flex-col rounded-xl border border-borderline bg-surface p-5 shadow-sm lg:col-span-7">
+                    <div class="flex flex-none flex-wrap items-center justify-between gap-2">
                         <div>
                             <h2 class="text-sm font-bold uppercase tracking-wider text-ink-primary">
                                 {{ t('production.mfgDashboard.productionOverview') }}
@@ -791,13 +872,13 @@ const statusBadgeClass = (status: 'running' | 'idle' | 'stopped') => {
                         </div>
                     </div>
 
-                    <div class="mt-4 h-60 w-full">
+                    <div :class="isTvMode ? 'mt-3 min-h-0 flex-1' : 'mt-4 h-64'" class="relative w-full">
                         <Line :data="overviewChartData" :options="overviewChartOptions" />
                     </div>
                 </div>
 
                 <!-- Machine Status (Chart.js Doughnut) -->
-                <div class="flex flex-col justify-between rounded-xl border border-borderline bg-surface p-5 shadow-sm lg:col-span-5">
+                <div class="flex min-h-0 flex-col justify-between rounded-xl border border-borderline bg-surface p-5 shadow-sm lg:col-span-5">
                     <div class="flex items-center justify-between gap-2">
                         <h2 class="text-sm font-bold uppercase tracking-wider text-ink-primary">
                             {{ t('production.mfgDashboard.machineStatus') }}
@@ -851,9 +932,9 @@ const statusBadgeClass = (status: 'running' | 'idle' | 'stopped') => {
             </div>
 
             <!-- Row 3: Reject Rate + Downtime Rate + Top 5 Production Lines -->
-            <div class="grid grid-cols-1 gap-5 md:grid-cols-3">
+            <div :class="isTvMode ? 'min-h-0 flex-1 gap-4' : 'gap-5'" class="grid grid-cols-1 md:grid-cols-3">
                 <!-- Reject Rate (replaces Energy Consumption) -->
-                <div class="flex flex-col justify-between rounded-xl border border-borderline bg-surface p-5 shadow-sm">
+                <div class="flex min-h-0 flex-col justify-between rounded-xl border border-borderline bg-surface p-5 shadow-sm">
                     <div class="flex items-center justify-between gap-2">
                         <h2 class="text-sm font-bold uppercase tracking-wider text-ink-primary">
                             {{ t('production.mfgDashboard.rejectRate') }}
@@ -888,8 +969,8 @@ const statusBadgeClass = (status: 'running' | 'idle' | 'stopped') => {
                     </div>
 
                     <!-- Chart.js Mini Bar Sparkline per Period -->
-                    <div class="mt-4">
-                        <div class="h-24 w-full">
+                    <div :class="isTvMode ? 'mt-3 flex min-h-0 flex-1 flex-col' : 'mt-4'">
+                        <div :class="isTvMode ? 'min-h-0 flex-1' : 'h-24'" class="relative w-full">
                             <Bar :data="rejectSparkData" :options="rejectSparkOptions" />
                         </div>
                         <div class="mt-1.5 flex items-center justify-between text-[11px] text-ink-secondary">
@@ -961,15 +1042,15 @@ const statusBadgeClass = (status: 'running' | 'idle' | 'stopped') => {
                 </div>
 
                 <!-- Top 5 Production Lines (Chart.js Horizontal Bar, Fixed Order 1-5) -->
-                <div class="flex flex-col justify-between rounded-xl border border-borderline bg-surface p-5 shadow-sm">
-                    <div class="flex items-center justify-between gap-2">
+                <div class="flex min-h-0 flex-col justify-between rounded-xl border border-borderline bg-surface p-5 shadow-sm">
+                    <div class="flex flex-none items-center justify-between gap-2">
                         <h2 class="text-sm font-bold uppercase tracking-wider text-ink-primary">
                             {{ t('production.mfgDashboard.topProductionLines') }}
                         </h2>
                         <span class="text-[11px] text-ink-secondary">{{ t('production.mfgDashboard.units') }}</span>
                     </div>
 
-                    <div class="mt-3 h-48 w-full">
+                    <div :class="isTvMode ? 'mt-2 min-h-0 flex-1' : 'mt-3 h-48'" class="relative w-full">
                         <Bar :data="topLinesChartData" :options="topLinesChartOptions" />
                     </div>
                 </div>
@@ -1149,5 +1230,5 @@ const statusBadgeClass = (status: 'running' | 'idle' | 'stopped') => {
                 </div>
             </div>
         </Modal>
-    </AppLayout>
+    </component>
 </template>

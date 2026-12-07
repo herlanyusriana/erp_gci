@@ -10,6 +10,7 @@ import Pagination from '@/Components/Pagination.vue';
 import { Link } from '@inertiajs/vue3';
 import { formatDate } from '@/utils/date';
 import { arrivalSenderName, arrivalTypeBadgeClass, arrivalTypeLabel, resolveArrivalType } from '@/utils/arrivalType';
+import { hasAnyPermission } from '@/utils/permissions';
 import type { IncomingArrival, Paginated } from '@/types';
 
 const { t } = useI18n();
@@ -71,13 +72,22 @@ function pipelineStage(a: IncomingArrival): { label: string; class: string } {
                 <h1 class="text-2xl font-bold tracking-tight text-ink-primary">{{ t('incoming.incomingArrival') }}</h1>
                 <p class="mt-1 text-sm text-ink-secondary">{{ t('incoming.arrivalDescription') }}</p>
             </div>
-            <Link
-                :href="route('incoming-arrivals.create')"
-                class="inline-flex items-center gap-1.5 rounded-md bg-primary px-4 py-2 text-sm font-semibold text-white transition hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1 focus-visible:ring-offset-surface"
-            >
-                <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" /></svg>
-                {{ t('incoming.add') }}
-            </Link>
+            <div class="flex items-center gap-2">
+                <Link
+                    v-if="hasAnyPermission(['incoming.create'])"
+                    :href="route('incoming-migrations.index')"
+                    class="inline-flex items-center gap-1.5 rounded-md border border-borderline bg-surface px-4 py-2 text-sm font-semibold text-ink-primary transition hover:bg-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1 focus-visible:ring-offset-surface"
+                >
+                    {{ t('incoming.migrationExcel') }}
+                </Link>
+                <Link
+                    :href="route('incoming-arrivals.create')"
+                    class="inline-flex items-center gap-1.5 rounded-md bg-primary px-4 py-2 text-sm font-semibold text-white transition hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1 focus-visible:ring-offset-surface"
+                >
+                    <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" /></svg>
+                    {{ t('incoming.add') }}
+                </Link>
+            </div>
         </div>
 
         <div class="mb-4 flex flex-col gap-3 sm:flex-row">

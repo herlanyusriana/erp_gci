@@ -16,6 +16,7 @@ const items = computed(() =>
         { href: '/incoming-arrivals', title: 'incoming.arrival', subtitle: 'incoming.arrivalTile', permission: ['incoming.view'] },
         { href: '/receive', title: 'incoming.receive', subtitle: 'incoming.receiveTile', permission: ['receive.view'] },
         { href: '/stocks', title: 'incoming.stock', subtitle: 'incoming.stockTile', permission: ['stock.view', 'incoming.view', 'receive.view'] },
+        { href: '/incoming-migrations', title: 'incoming.migrationExcel', subtitle: 'incoming.migrationTile', permission: ['incoming.create'] },
     ].filter((it) => hasAnyPermission(it.permission)),
 );
 </script>

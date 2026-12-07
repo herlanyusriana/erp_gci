@@ -150,5 +150,7 @@
     "Tidak ada rencana :number pada mesin :machine di rentang tanggal ini.": "Tidak ada rencana :number pada mesin :machine di rentang tanggal ini.",
     "Rencana :number pada mesin :machine dihapus (WO tetap ada).": "Rencana :number pada mesin :machine dihapus (WO tetap ada).",
     "WO :number tidak dapat dihapus karena masih memiliki rencana di Production Plan (:plans). Hapus rencana di Production Plan terlebih dahulu.": "WO :number tidak dapat dihapus karena masih memiliki rencana di Production Plan (:plans). Hapus rencana di Production Plan terlebih dahulu.",
-    "Mesin :scanned tidak sesuai BOM/Plan. Material ini untuk mesin :expected.": "Mesin :scanned tidak sesuai BOM/Plan. Material ini untuk mesin :expected."
+    "Mesin :scanned tidak sesuai BOM/Plan. Material ini untuk mesin :expected.": "Mesin :scanned tidak sesuai BOM/Plan. Material ini untuk mesin :expected.",
+    "Ditemukan :count kesalahan pada file Excel.": "Ditemukan :count kesalahan pada file Excel.",
+    "Migrasi Excel berhasil: :po PO (:po_items item), :arrival Arrival, :receive Receive.": "Migrasi Excel berhasil: :po PO (:po_items item), :arrival Arrival, :receive Receive."
 }

@@ -9,6 +9,7 @@ import ActionButton from '@/Components/ActionButton.vue';
 import Pagination from '@/Components/Pagination.vue';
 import { Link } from '@inertiajs/vue3';
 import { formatDate } from '@/utils/date';
+import { hasAnyPermission } from '@/utils/permissions';
 import type { PurchaseOrder, Paginated } from '@/types';
 
 const { t } = useI18n();
@@ -42,6 +43,13 @@ function remove(po: PurchaseOrder) {
                 <p class="mt-1 text-sm text-ink-secondary">{{ t('incoming.poDescription') }}</p>
             </div>
             <div class="flex items-center gap-2">
+                <Link
+                    v-if="hasAnyPermission(['incoming.create'])"
+                    :href="route('incoming-migrations.index')"
+                    class="inline-flex items-center gap-1.5 rounded-md border border-borderline bg-surface px-4 py-2 text-sm font-semibold text-ink-primary transition hover:bg-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1 focus-visible:ring-offset-surface"
+                >
+                    {{ t('incoming.migrationExcel') }}
+                </Link>
                 <Link
                     :href="route('local-pos.index')"
                     class="inline-flex items-center gap-1.5 rounded-md border border-borderline bg-surface px-4 py-2 text-sm font-semibold text-ink-primary transition hover:bg-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1 focus-visible:ring-offset-surface"

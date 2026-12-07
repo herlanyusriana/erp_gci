@@ -13,6 +13,7 @@ use App\Http\Controllers\ForkliftMediaController;
 use App\Http\Controllers\ForkliftOperationController;
 use App\Http\Controllers\ForkliftOperatorController;
 use App\Http\Controllers\IncomingArrivalController;
+use App\Http\Controllers\IncomingMigrationController;
 use App\Http\Controllers\IncomingQualityController;
 use App\Http\Controllers\LocaleController;
 use App\Http\Controllers\LocalPoController;
@@ -162,6 +163,11 @@ Route::middleware(['auth'])->group(function () {
     Route::resource('boms', BomController::class)->only(['index', 'create', 'store', 'show', 'edit', 'update'])->where(['bom' => '[0-9]+']);
 
     // Incoming module
+    Route::prefix('incoming-migrations')->name('incoming-migrations.')->middleware('permission:incoming.create')->group(function () {
+        Route::get('/', [IncomingMigrationController::class, 'index'])->name('index');
+        Route::get('/template', [IncomingMigrationController::class, 'template'])->name('template');
+        Route::post('/import', [IncomingMigrationController::class, 'import'])->name('import');
+    });
     Route::get('purchase-orders/{purchaseOrder}/print', [PurchaseOrderController::class, 'print'])->whereNumber('purchaseOrder')->name('purchase-orders.print');
     Route::resource('purchase-orders', PurchaseOrderController::class)->parameters(['purchase-orders' => 'purchaseOrder'])->where(['purchaseOrder' => '[0-9]+']);
     Route::resource('incoming-arrivals', IncomingArrivalController::class)->parameters(['incoming-arrivals' => 'arrival'])->where(['arrival' => '[0-9]+']);

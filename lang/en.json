@@ -150,5 +150,7 @@
     "Tidak ada rencana :number pada mesin :machine di rentang tanggal ini.": "No plan found for :number on machine :machine within this date range.",
     "Rencana :number pada mesin :machine dihapus (WO tetap ada).": "Plan for :number on machine :machine deleted (the WO is retained).",
     "WO :number tidak dapat dihapus karena masih memiliki rencana di Production Plan (:plans). Hapus rencana di Production Plan terlebih dahulu.": "WO :number cannot be deleted because it still has schedules in Production Plan (:plans). Delete its plan in Production Plan first.",
-    "Mesin :scanned tidak sesuai BOM/Plan. Material ini untuk mesin :expected.": "Machine :scanned does not match BOM/Plan. This material belongs to :expected."
+    "Mesin :scanned tidak sesuai BOM/Plan. Material ini untuk mesin :expected.": "Machine :scanned does not match BOM/Plan. This material belongs to :expected.",
+    "Ditemukan :count kesalahan pada file Excel.": "Found :count error(s) in the Excel file.",
+    "Migrasi Excel berhasil: :po PO (:po_items item), :arrival Arrival, :receive Receive.": "Excel migration succeeded: :po PO(s) (:po_items items), :arrival Arrival(s), :receive Receive(s)."
 }

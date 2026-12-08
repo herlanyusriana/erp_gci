@@ -321,9 +321,11 @@ class ReinforceLinkedPackagePlanTest extends TestCase
                         && $l2 !== null
                         && $l2['has_upstream'] === true
                         && (float) $l2['day_caps']['d'] === 300.0
-                        && (int) ($s4['rollover_target']['id'] ?? 0) === $assyRf->id
+                        && (int) ($s4['rollover_target']['id'] ?? 0) === $spot3->id
+                        && str_contains((string) ($s4['rollover_target']['machine_name'] ?? ''), $assyRf->machine_name)
                         && (int) ($s3['rollover_target']['id'] ?? 0) === $assyRf->id
-                        && (int) ($s2['rollover_target']['id'] ?? 0) === $assyRf->id
+                        && (int) ($s2['rollover_target']['id'] ?? 0) === $spot1->id
+                        && str_contains((string) ($s2['rollover_target']['machine_name'] ?? ''), $assyRf->machine_name)
                         && (int) ($s1['rollover_target']['id'] ?? 0) === $assyRf->id;
                 }));
 
@@ -380,6 +382,30 @@ class ReinforceLinkedPackagePlanTest extends TestCase
         MachineCycleTime::updateOrCreate(['machine_id' => $assyRf->id, 'part_id' => $parts['left']->id], ['cycle_time_seconds' => 25]);
 
         $plan = ProductionPlan::whereDate('plan_date', $monday)->firstOrFail();
+
+        // Spot 4 -> Spot 3 (Elbow Welding Right) and Spot 2 -> Spot 1 (Elbow Welding Left) must also be populated.
+        $spot3Right = ProductionPlanItem::query()
+            ->where('production_plan_id', $plan->id)
+            ->where('machine_id', $spot3->id)
+            ->where('work_order_id', $right->id)
+            ->firstOrFail();
+        $spot1Left = ProductionPlanItem::query()
+            ->where('production_plan_id', $plan->id)
+            ->where('machine_id', $spot1->id)
+            ->where('work_order_id', $left->id)
+            ->firstOrFail();
+        $spot4Right = ProductionPlanItem::query()
+            ->where('production_plan_id', $plan->id)
+            ->where('machine_id', $spot4->id)
+            ->where('work_order_id', $right->id)
+            ->firstOrFail();
+
+        $this->assertNotSame((int) $spot4Right->wip_part_id, (int) $spot3Right->wip_part_id);
+        $this->assertSame((int) $spot4Right->wip_part_id, (int) $spot3Right->input_part_id);
+        $this->assertSame(200.0, (float) $spot3Right->target_d);
+        $this->assertTrue((bool) $spot3Right->apply_qdc);
+        $this->assertSame(180.0, (float) $spot1Left->target_d);
+        $this->assertFalse((bool) $spot1Left->apply_qdc);
 
         $rfRight = ProductionPlanItem::query()
             ->where('production_plan_id', $plan->id)

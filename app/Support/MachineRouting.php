@@ -11,9 +11,14 @@ class MachineRouting
 {
     public static function groupKey(?Machine $machine, ?int $machineId = null): string
     {
+        $id = $machine?->id ?? $machineId;
+        if ($id !== null) {
+            return 'id:'.$id;
+        }
+
         $name = strtoupper(trim((string) $machine?->machine_name));
 
-        return $name !== '' ? substr($name, 0, 3) : ($machineId !== null ? 'id:'.$machineId : 'none');
+        return $name !== '' ? substr($name, 0, 3) : 'none';
     }
 
     /**

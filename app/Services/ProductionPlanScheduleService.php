@@ -88,6 +88,32 @@ class ProductionPlanScheduleService
     }
 
     /**
+     * Seluruh rantai mesin tujuan rollover secara berurutan (1-hop maupun multi-hop,
+     * mis. SPOT WELDING 4 -> SPOT WELDING 3 -> ASSEMBLING RF).
+     *
+     * @param  Collection<int, Machine>|null  $activeMachines
+     * @return Collection<int, Machine>
+     */
+    public function rolloverChainFor(Machine $sourceMachine, ?Collection $activeMachines = null): Collection
+    {
+        $chain = collect();
+        $visited = [(int) $sourceMachine->id => true];
+        $cursor = $sourceMachine;
+
+        while (true) {
+            $next = $this->rolloverTargetFor($cursor, $activeMachines);
+            if ($next === null || isset($visited[(int) $next->id])) {
+                break;
+            }
+            $visited[(int) $next->id] = true;
+            $chain->push($next);
+            $cursor = $next;
+        }
+
+        return $chain;
+    }
+
+    /**
      * Seluruh mesin sumber rollover yang mengarah ke `$targetMachine` (1-to-1 maupun many-to-1).
      *
      * @param  Collection<int, Machine>|null  $activeMachines
@@ -761,14 +787,16 @@ class ProductionPlanScheduleService
             ->flip()
             ->all();
 
-        $rolloverTarget = $syncDownstream !== null ? $this->rolloverTargetFor($machine) : null;
-        if ($rolloverTarget !== null && ! isset($activeMachines[(int) $rolloverTarget->id])) {
-            $rolloverTarget = null;
-        }
+        $rolloverTargets = $syncDownstream !== null
+            ? $this->rolloverChainFor($machine)
+                ->filter(fn (Machine $target): bool => isset($activeMachines[(int) $target->id]))
+                ->values()
+            : collect();
+        $hasRolloverTarget = $rolloverTargets->isNotEmpty();
         $shouldSyncDay = [
-            'd' => $rolloverTarget !== null && (bool) ($syncDownstream['d'] ?? false),
-            'd1' => $rolloverTarget !== null && (bool) ($syncDownstream['d1'] ?? false),
-            'd2' => $rolloverTarget !== null && (bool) ($syncDownstream['d2'] ?? false),
+            'd' => $hasRolloverTarget && (bool) ($syncDownstream['d'] ?? false),
+            'd1' => $hasRolloverTarget && (bool) ($syncDownstream['d1'] ?? false),
+            'd2' => $hasRolloverTarget && (bool) ($syncDownstream['d2'] ?? false),
         ];
         $hasAnySyncDay = $shouldSyncDay['d'] || $shouldSyncDay['d1'] || $shouldSyncDay['d2'];
 
@@ -856,60 +884,70 @@ class ProductionPlanScheduleService
                 'd2' => $this->positiveFloat($row['d2_qty'] ?? null) ?? 0.0,
             ];
 
-            if (! $hasAnySyncDay || $rolloverTarget === null || $originMachineId !== (int) $machine->id) {
+            if (! $hasAnySyncDay || ! $hasRolloverTarget || $originMachineId !== (int) $machine->id) {
                 continue;
             }
 
-            $targetMachineId = (int) $rolloverTarget->id;
-            $targetSlot = $slotsByWoOrigin->get($woId.'|'.$targetMachineId);
-            if ($targetSlot === null) {
-                continue;
-            }
-
-            $unsyncedTargetQty = 0.0;
-            foreach (['d', 'd1', 'd2'] as $dayKey) {
-                if (! $shouldSyncDay[$dayKey]) {
-                    $unsyncedTargetQty += $this->plannedDayQty($existingPlannedQty, $targetMachineId, $woId, $dayKey);
-                }
-            }
-            $remainingBudgetForSyncedDays = round(max(0.0, (float) $targetSlot['remaining_qty'] - $unsyncedTargetQty), 4);
-
-            $simulatedTargetDays = [
-                'd' => $this->plannedDayQty($existingPlannedQty, $targetMachineId, $woId, 'd'),
-                'd1' => $this->plannedDayQty($existingPlannedQty, $targetMachineId, $woId, 'd1'),
-                'd2' => $this->plannedDayQty($existingPlannedQty, $targetMachineId, $woId, 'd2'),
-            ];
-
-            foreach (['d', 'd1', 'd2'] as $dayKey) {
-                if (! $shouldSyncDay[$dayKey]) {
+            foreach ($rolloverTargets as $rolloverTarget) {
+                $targetMachineId = (int) $rolloverTarget->id;
+                $targetSlot = $slotsByWoOrigin->get($woId.'|'.$targetMachineId);
+                if ($targetSlot === null) {
                     continue;
                 }
 
-                $qty = $this->positiveFloat($row[$dayKey.'_qty'] ?? null);
-                $rawExecTarget = $row[$dayKey.'_machine_id'] ?? null;
-                $execMachineId = $rawExecTarget !== null && $rawExecTarget !== ''
-                    ? (int) $rawExecTarget
-                    : (int) $machine->id;
+                $unsyncedTargetQty = 0.0;
+                foreach (['d', 'd1', 'd2'] as $dayKey) {
+                    if (! $shouldSyncDay[$dayKey]) {
+                        $unsyncedTargetQty += $this->plannedDayQty($existingPlannedQty, $targetMachineId, $woId, $dayKey);
+                    }
+                }
+                $remainingBudgetForSyncedDays = round(max(0.0, (float) $targetSlot['remaining_qty'] - $unsyncedTargetQty), 4);
 
-                if ($qty !== null && $execMachineId === (int) $machine->id) {
-                    $syncedQty = round(min($qty, max(0.0, $remainingBudgetForSyncedDays)), 4);
-                    if ($syncedQty > 0.0) {
-                        $remainingBudgetForSyncedDays = round(max(0.0, $remainingBudgetForSyncedDays - $syncedQty), 4);
-                        $seqRaw = isset($row[$dayKey.'_seq']) && $row[$dayKey.'_seq'] !== '' ? (int) $row[$dayKey.'_seq'] : 0;
-                        $seq = $seqRaw > 0 ? $seqRaw : 1;
-                        $applyQdc = array_key_exists($dayKey.'_qdc', $row) && $row[$dayKey.'_qdc'] !== null
-                            ? (bool) $row[$dayKey.'_qdc']
-                            : ($seq === 1 ? (bool) ($initialQdc[$dayKey] ?? false) : true);
+                $simulatedTargetDays = [
+                    'd' => $this->plannedDayQty($existingPlannedQty, $targetMachineId, $woId, 'd'),
+                    'd1' => $this->plannedDayQty($existingPlannedQty, $targetMachineId, $woId, 'd1'),
+                    'd2' => $this->plannedDayQty($existingPlannedQty, $targetMachineId, $woId, 'd2'),
+                ];
 
-                        $syncedTargetOps[$woId][$dayKey] = [
-                            'qty' => $syncedQty,
-                            'seq' => $seq,
-                            'apply_qdc' => $applyQdc,
-                            'slot' => $targetSlot,
-                        ];
-                        $simulatedTargetDays[$dayKey] = $syncedQty;
+                foreach (['d', 'd1', 'd2'] as $dayKey) {
+                    if (! $shouldSyncDay[$dayKey]) {
+                        continue;
+                    }
+
+                    $qty = $this->positiveFloat($row[$dayKey.'_qty'] ?? null);
+                    $rawExecTarget = $row[$dayKey.'_machine_id'] ?? null;
+                    $execMachineId = $rawExecTarget !== null && $rawExecTarget !== ''
+                        ? (int) $rawExecTarget
+                        : (int) $machine->id;
+
+                    if ($qty !== null && $execMachineId === (int) $machine->id) {
+                        $syncedQty = round(min($qty, max(0.0, $remainingBudgetForSyncedDays)), 4);
+                        if ($syncedQty > 0.0) {
+                            $remainingBudgetForSyncedDays = round(max(0.0, $remainingBudgetForSyncedDays - $syncedQty), 4);
+                            $seqRaw = isset($row[$dayKey.'_seq']) && $row[$dayKey.'_seq'] !== '' ? (int) $row[$dayKey.'_seq'] : 0;
+                            $seq = $seqRaw > 0 ? $seqRaw : 1;
+                            $applyQdc = array_key_exists($dayKey.'_qdc', $row) && $row[$dayKey.'_qdc'] !== null
+                                ? (bool) $row[$dayKey.'_qdc']
+                                : ($seq === 1 ? (bool) ($initialQdc[$dayKey] ?? false) : true);
+
+                            $syncedTargetOps[$targetMachineId][$woId][$dayKey] = [
+                                'qty' => $syncedQty,
+                                'seq' => $seq,
+                                'apply_qdc' => $applyQdc,
+                                'slot' => $targetSlot,
+                            ];
+                            $simulatedTargetDays[$dayKey] = $syncedQty;
+                        } else {
+                            $syncedTargetOps[$targetMachineId][$woId][$dayKey] = [
+                                'qty' => null,
+                                'seq' => 1,
+                                'apply_qdc' => false,
+                                'slot' => $targetSlot,
+                            ];
+                            $simulatedTargetDays[$dayKey] = 0.0;
+                        }
                     } else {
-                        $syncedTargetOps[$woId][$dayKey] = [
+                        $syncedTargetOps[$targetMachineId][$woId][$dayKey] = [
                             'qty' => null,
                             'seq' => 1,
                             'apply_qdc' => false,
@@ -917,18 +955,10 @@ class ProductionPlanScheduleService
                         ];
                         $simulatedTargetDays[$dayKey] = 0.0;
                     }
-                } else {
-                    $syncedTargetOps[$woId][$dayKey] = [
-                        'qty' => null,
-                        'seq' => 1,
-                        'apply_qdc' => false,
-                        'slot' => $targetSlot,
-                    ];
-                    $simulatedTargetDays[$dayKey] = 0.0;
                 }
-            }
 
-            $simulatedPlannedQty[$targetMachineId][$woId] = $simulatedTargetDays;
+                $simulatedPlannedQty[$targetMachineId][$woId] = $simulatedTargetDays;
+            }
         }
         $nextSupplyCaps = $this->computeSlotSupplyCaps($allSlots, $simulatedPlannedQty, $wipStockByPartId);
         $downSlotsByDepWo = [];
@@ -1022,8 +1052,11 @@ class ProductionPlanScheduleService
             }
 
             $changedMachineIds = [$originMachineId];
-            if ($rolloverTarget !== null && isset($syncedTargetOps[$woId])) {
-                $changedMachineIds[] = (int) $rolloverTarget->id;
+            foreach ($rolloverTargets as $rolloverTarget) {
+                $targetMachineId = (int) $rolloverTarget->id;
+                if (isset($syncedTargetOps[$targetMachineId][$woId])) {
+                    $changedMachineIds[] = $targetMachineId;
+                }
             }
 
             foreach ($downSlotsByDepWo[$woId] ?? [] as $downSlot) {
@@ -1099,7 +1132,8 @@ class ProductionPlanScheduleService
             $initialQdc,
             $shiftCounts,
             $syncDownstream,
-            $rolloverTarget,
+            $rolloverTargets,
+            $hasRolloverTarget,
             $shouldSyncDay,
             $syncedTargetOps,
             $rows,
@@ -1112,7 +1146,7 @@ class ProductionPlanScheduleService
                 $flag = (bool) ($initialQdc[$dayKey] ?? false);
                 $shifts = max(1, min(3, (int) ($shiftCounts[$dayKey] ?? 3)));
                 $isExplicitlyUnchecked = $syncDownstream !== null
-                    && $rolloverTarget !== null
+                    && $hasRolloverTarget
                     && ! (bool) ($syncDownstream[$dayKey] ?? true);
 
                 $plan = ProductionPlan::query()->whereDate('plan_date', $planDate)->first();
@@ -1140,42 +1174,46 @@ class ProductionPlanScheduleService
                         $machineDayAttributes,
                     );
 
-                    if ($shouldSyncDay[$dayKey] && $rolloverTarget !== null) {
-                        $targetShifts = $shifts;
-                        $otherSourceIds = $this->rolloverSourcesFor($rolloverTarget)
-                            ->pluck('id')
-                            ->map(fn ($id): int => (int) $id)
-                            ->reject(fn (int $id): bool => $id === (int) $machine->id)
-                            ->values()
-                            ->all();
-
-                        if ($otherSourceIds !== []) {
-                            $activeOtherIds = ProductionPlanItem::query()
-                                ->where('production_plan_id', $plan->id)
-                                ->whereIn('machine_id', $otherSourceIds)
-                                ->where('target_d', '>', 0)
-                                ->distinct()
-                                ->pluck('machine_id')
+                    if ($shouldSyncDay[$dayKey] && $hasRolloverTarget) {
+                        $syncedChainIds = [(int) $machine->id];
+                        foreach ($rolloverTargets as $rolloverTarget) {
+                            $targetShifts = $shifts;
+                            $otherSourceIds = $this->rolloverSourcesFor($rolloverTarget)
+                                ->pluck('id')
+                                ->map(fn ($id): int => (int) $id)
+                                ->reject(fn (int $id): bool => in_array($id, $syncedChainIds, true))
+                                ->values()
                                 ->all();
 
-                            if ($activeOtherIds !== []) {
-                                $otherMaxShift = (int) (ProductionPlanMachineDay::query()
+                            if ($otherSourceIds !== []) {
+                                $activeOtherIds = ProductionPlanItem::query()
                                     ->where('production_plan_id', $plan->id)
-                                    ->whereIn('machine_id', $activeOtherIds)
-                                    ->max('shift_count') ?? 0);
-                                $targetShifts = max($targetShifts, $otherMaxShift);
-                            }
-                        }
+                                    ->whereIn('machine_id', $otherSourceIds)
+                                    ->where('target_d', '>', 0)
+                                    ->distinct()
+                                    ->pluck('machine_id')
+                                    ->all();
 
-                        ProductionPlanMachineDay::updateOrCreate(
-                            [
-                                'production_plan_id' => $plan->id,
-                                'machine_id' => $rolloverTarget->id,
-                            ],
-                            [
-                                'shift_count' => $targetShifts,
-                            ],
-                        );
+                                if ($activeOtherIds !== []) {
+                                    $otherMaxShift = (int) (ProductionPlanMachineDay::query()
+                                        ->where('production_plan_id', $plan->id)
+                                        ->whereIn('machine_id', $activeOtherIds)
+                                        ->max('shift_count') ?? 0);
+                                    $targetShifts = max($targetShifts, $otherMaxShift);
+                                }
+                            }
+
+                            ProductionPlanMachineDay::updateOrCreate(
+                                [
+                                    'production_plan_id' => $plan->id,
+                                    'machine_id' => $rolloverTarget->id,
+                                ],
+                                [
+                                    'shift_count' => $targetShifts,
+                                ],
+                            );
+                            $syncedChainIds[] = (int) $rolloverTarget->id;
+                        }
                     }
                 }
             }
@@ -1323,8 +1361,12 @@ class ProductionPlanScheduleService
                 }
             }
 
-            if ($rolloverTarget !== null && $syncedTargetOps !== []) {
+            foreach ($rolloverTargets as $rolloverTarget) {
                 $targetMachineId = (int) $rolloverTarget->id;
+                $targetOpsByWo = $syncedTargetOps[$targetMachineId] ?? [];
+                if ($targetOpsByWo === []) {
+                    continue;
+                }
 
                 foreach (['d', 'd1', 'd2'] as $dayKey) {
                     if (! $shouldSyncDay[$dayKey]) {
@@ -1335,7 +1377,7 @@ class ProductionPlanScheduleService
                         continue;
                     }
 
-                    foreach ($syncedTargetOps as $woId => $opsByDay) {
+                    foreach ($targetOpsByWo as $woId => $opsByDay) {
                         if (! array_key_exists($dayKey, $opsByDay)) {
                             continue;
                         }

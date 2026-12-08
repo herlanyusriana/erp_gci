@@ -185,7 +185,11 @@ class ProductionPlanController extends Controller
 
         foreach ($machines as $machine) {
             $mId = (int) $machine->id;
-            $rolloverTarget = $this->scheduleService->rolloverTargetFor($machine, $machines);
+            $rolloverChain = $this->scheduleService->rolloverChainFor($machine, $machines);
+            $rolloverTarget = $rolloverChain->first();
+            $rolloverTargetDisplay = $rolloverChain->isNotEmpty()
+                ? $rolloverChain->pluck('machine_name')->implode(' → ')
+                : null;
             $rolloverSources = $this->scheduleService->rolloverSourcesFor($machine, $machines);
             $initialQdc = [];
             $shiftCounts = [];
@@ -494,7 +498,7 @@ class ProductionPlanController extends Controller
                 'rollover_target' => $rolloverTarget ? [
                     'id' => (int) $rolloverTarget->id,
                     'machine_code' => $rolloverTarget->machine_code,
-                    'machine_name' => $rolloverTarget->machine_name,
+                    'machine_name' => $rolloverTargetDisplay ?? $rolloverTarget->machine_name,
                 ] : null,
                 'sync_downstream' => $syncDownstream,
                 'planned_rows' => $plannedRows,

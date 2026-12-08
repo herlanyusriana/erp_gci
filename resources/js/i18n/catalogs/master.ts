@@ -267,8 +267,8 @@ export default {
         "subcontractorProcessNotes": "Catatan / Jenis Proses",
         "forkliftsTitle": "Master Forklift",
         "forkliftsSubtitle": "Unit Electric · Diesel · LPG · Stiker QR",
-        "forkliftOperatorsTitle": "Operator Forklift & SIO",
-        "forkliftOperatorsSubtitle": "Lisensi SIO · Kelas Tonase · Masa Berlaku",
+        "forkliftOperatorsTitle": "Operator Forklift",
+        "forkliftOperatorsSubtitle": "Daftar Operator · Akun Login APK · Status Aktif",
         "forkliftChecklistsTitle": "Checklist P2H Forklift",
         "forkliftChecklistsSubtitle": "Butir inspeksi keamanan harian"
     },
@@ -540,8 +540,8 @@ export default {
         "subcontractorProcessNotes": "Notes / Process Types",
         "forkliftsTitle": "Forklift Units Master",
         "forkliftsSubtitle": "Electric · Diesel · LPG · QR Stickers",
-        "forkliftOperatorsTitle": "Forklift Operators & SIO",
-        "forkliftOperatorsSubtitle": "SIO Licenses · Capacity Class · Expiry",
+        "forkliftOperatorsTitle": "Forklift Operators",
+        "forkliftOperatorsSubtitle": "Operator List · APK Login Accounts · Active Status",
         "forkliftChecklistsTitle": "Forklift P2H Checklist",
         "forkliftChecklistsSubtitle": "Daily safety inspection items"
     },
@@ -813,8 +813,8 @@ export default {
         "subcontractorProcessNotes": "비고 / 공정 유형",
         "forkliftsTitle": "지게차 호기 마스터",
         "forkliftsSubtitle": "전동 · 디젤 · LPG · QR 스티커",
-        "forkliftOperatorsTitle": "지게차 운전자 및 SIO",
-        "forkliftOperatorsSubtitle": "SIO 면허 · 허용 톤수 · 유효기간",
+        "forkliftOperatorsTitle": "지게차 운전자",
+        "forkliftOperatorsSubtitle": "운전자 목록 · APK 로그인 계정 · 활성 상태",
         "forkliftChecklistsTitle": "지게차 P2H 점검표",
         "forkliftChecklistsSubtitle": "일일 안전 점검 항목"
     }

@@ -14,8 +14,6 @@ class ForkliftChecklistItem extends Model
     public const POWER_TYPES = [
         self::POWER_ALL,
         Forklift::POWER_ELECTRIC,
-        Forklift::POWER_DIESEL,
-        Forklift::POWER_LPG,
     ];
 
     public const SEVERITY_CRITICAL = 'critical';

@@ -782,7 +782,7 @@ const hasSioAlerts = computed(
             </div>
         </div>
 
-        <form class="mb-5 grid gap-3 rounded-xl border border-borderline bg-surface p-4 shadow-sm sm:grid-cols-2 lg:grid-cols-5" @submit.prevent="applyFilters">
+        <form class="mb-5 grid gap-3 rounded-xl border border-borderline bg-surface p-4 shadow-sm sm:grid-cols-2 lg:grid-cols-4" @submit.prevent="applyFilters">
             <input
                 v-model="filterState.search"
                 type="text"
@@ -792,10 +792,6 @@ const hasSioAlerts = computed(
             <select v-model="filterState.status" class="min-h-[44px] rounded-lg border border-borderline bg-surface px-3 text-sm text-ink-primary focus:border-primary focus:outline-none">
                 <option value="">{{ t('forklift.allStatuses') }}</option>
                 <option v-for="st in statuses" :key="st" :value="st">{{ t('forklift.status_' + st) }}</option>
-            </select>
-            <select v-model="filterState.power_type" class="min-h-[44px] rounded-lg border border-borderline bg-surface px-3 text-sm text-ink-primary focus:border-primary focus:outline-none">
-                <option value="">{{ t('forklift.power_all') }}</option>
-                <option v-for="pt in powerTypes" :key="pt" :value="pt">{{ t('forklift.power_' + pt) }}</option>
             </select>
             <label class="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-borderline px-3 text-sm text-ink-primary">
                 <input v-model="filterState.only_overdue" type="checkbox" class="rounded border-borderline text-primary focus:ring-primary" />

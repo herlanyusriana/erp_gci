@@ -21,8 +21,6 @@ class Forklift extends Model
     /** @var list<string> */
     public const POWER_TYPES = [
         self::POWER_ELECTRIC,
-        self::POWER_DIESEL,
-        self::POWER_LPG,
     ];
 
     public const OWNERSHIP_OWNED = 'owned';

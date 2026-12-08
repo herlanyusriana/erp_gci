@@ -102,24 +102,6 @@ class ForkliftChecklistSeeder extends Seeder
                 'severity' => 'critical',
                 'sort_order' => 90,
             ],
-            [
-                'code' => 'CHK-DSL-ENG',
-                'label_id' => 'Level oli mesin, air radiator & sistem bahan bakar diesel tidak bocor',
-                'label_en' => 'Engine oil, coolant level & diesel fuel lines have no leaks',
-                'label_ko' => '엔진오일·냉각수 및 디젤 연료 라인 누유 없음',
-                'power_type' => 'diesel',
-                'severity' => 'critical',
-                'sort_order' => 100,
-            ],
-            [
-                'code' => 'CHK-LPG-TANK',
-                'label_id' => 'Tabung LPG terpasang kencang, selang & regulator tidak bocor gas',
-                'label_en' => 'LPG cylinder clamped tightly; hose & regulator have no gas leak',
-                'label_ko' => 'LPG 용기 고정 및 호스·레귤레이터 가스 누출 없음',
-                'power_type' => 'lpg',
-                'severity' => 'critical',
-                'sort_order' => 110,
-            ],
         ];
     }
 

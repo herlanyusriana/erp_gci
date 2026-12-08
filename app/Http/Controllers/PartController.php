@@ -19,6 +19,12 @@ class PartController extends Controller
     {
         Gate::authorize('viewAny', Part::class);
 
+        $listQuery = array_filter(
+            $request->only(['search', 'type', 'page']),
+            static fn (mixed $value): bool => $value !== null && $value !== '',
+        );
+        $request->session()->put('parts.index.query', $listQuery);
+
         $query = Part::query()
             ->with(['partType', 'uom'])
             ->when($request->input('type'), fn ($q, $type) => $q->whereHas('partType', fn ($t) => $t->where('code', $type)))
@@ -49,6 +55,7 @@ class PartController extends Controller
             'uoms' => Uom::where('is_active', true)->orderBy('code')->get(),
             'defaultUomId' => Uom::where('code', UomCatalog::defaultCode())->value('id'),
             'defaultType' => $request->input('type'),
+            'backUrl' => route('parts.index', $this->indexRouteParams($request)),
         ]);
     }
 
@@ -59,10 +66,12 @@ class PartController extends Controller
 
         Part::create($data);
 
-        return redirect()->route('parts.index')->with('success', __('Part created.'));
+        return redirect()
+            ->route('parts.index', $this->indexRouteParams($request))
+            ->with('success', __('Part created.'));
     }
 
-    public function edit(Part $part): Response
+    public function edit(Request $request, Part $part): Response
     {
         Gate::authorize('update', $part);
 
@@ -71,6 +80,7 @@ class PartController extends Controller
             'partTypes' => PartType::orderBy('code')->get(),
             'uoms' => Uom::where('is_active', true)->orderBy('code')->get(),
             'defaultType' => $part->partType?->code,
+            'backUrl' => route('parts.index', $this->indexRouteParams($request)),
         ]);
     }
 
@@ -81,15 +91,36 @@ class PartController extends Controller
 
         $part->update($data);
 
-        return redirect()->route('parts.index')->with('success', __('Part updated.'));
+        return redirect()
+            ->route('parts.index', $this->indexRouteParams($request))
+            ->with('success', __('Part updated.'));
     }
 
-    public function destroy(Part $part): RedirectResponse
+    public function destroy(Request $request, Part $part): RedirectResponse
     {
         Gate::authorize('delete', $part);
 
         $part->delete();
 
-        return redirect()->route('parts.index')->with('success', __('Part deleted.'));
+        return redirect()
+            ->route('parts.index', $this->indexRouteParams($request))
+            ->with('success', __('Part deleted.'));
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function indexRouteParams(Request $request): array
+    {
+        $stored = $request->session()->get('parts.index.query', []);
+
+        if (! is_array($stored)) {
+            return [];
+        }
+
+        return array_filter(
+            array_intersect_key($stored, array_flip(['search', 'type', 'page'])),
+            static fn (mixed $value): bool => $value !== null && $value !== '',
+        );
     }
 }

@@ -6,7 +6,6 @@ use App\Models\Forklift;
 use App\Models\ForkliftBatteryCharging;
 use App\Models\ForkliftInspection;
 use App\Models\ForkliftMaintenanceLog;
-use App\Models\ForkliftOperator;
 use App\Models\ForkliftUsageLog;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
@@ -41,38 +40,10 @@ final class ForkliftAnalyticsService
             ->where('shift_end_at', '<', now())
             ->count();
 
-        $sioOperators = ForkliftOperator::query()
-            ->with('user:id,name,email')
-            ->where('is_active', true)
-            ->whereDate('sio_expired_date', '<=', $h30Date)
-            ->orderBy('sio_expired_date')
-            ->get();
-
         $expired = 0;
         $expiringH7 = 0;
         $expiringH30 = 0;
         $sioItems = [];
-
-        foreach ($sioOperators as $operator) {
-            $status = $operator->sioStatus($plantNow);
-            if ($status === ForkliftOperator::SIO_STATUS_EXPIRED) {
-                $expired++;
-            } elseif ($status === ForkliftOperator::SIO_STATUS_EXPIRING_H7) {
-                $expiringH7++;
-            } elseif ($status === ForkliftOperator::SIO_STATUS_EXPIRING_H30) {
-                $expiringH30++;
-            }
-
-            $sioItems[] = [
-                'id' => $operator->id,
-                'name' => $operator->user?->name ?? '-',
-                'sio_number' => $operator->sio_number,
-                'sio_class' => $operator->sio_class,
-                'sio_expired_date' => $operator->sio_expired_date?->toDateString(),
-                'days_to_expiry' => $operator->daysToExpiry($plantNow),
-                'sio_status' => $status,
-            ];
-        }
 
         $openCritical = ForkliftMaintenanceLog::query()
             ->where('severity', ForkliftMaintenanceLog::SEVERITY_CRITICAL)

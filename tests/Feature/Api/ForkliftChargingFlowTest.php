@@ -296,7 +296,7 @@ it('serves FM-SHE-FL-01 web report, printable sheet, excel export, master guards
     $this->actingAs($engineering)->put(route('forklifts.update', $electric), [
         'code' => $electric->code,
         'name' => $electric->name,
-        'power_type' => Forklift::POWER_DIESEL,
+        'power_type' => Forklift::POWER_ELECTRIC,
         'capacity_ton' => 2.5,
         'ownership' => Forklift::OWNERSHIP_OWNED,
         'current_hour_meter' => 200,

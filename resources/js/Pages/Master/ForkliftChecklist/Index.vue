@@ -153,17 +153,13 @@ function localizedLabel(item: ForkliftChecklistItem): string {
             </button>
         </div>
 
-        <form class="mb-5 grid gap-3 rounded-xl border border-borderline bg-surface p-4 shadow-sm sm:grid-cols-2 lg:grid-cols-5" @submit.prevent="applyFilters">
+        <form class="mb-5 grid gap-3 rounded-xl border border-borderline bg-surface p-4 shadow-sm sm:grid-cols-2 lg:grid-cols-4" @submit.prevent="applyFilters">
             <input
                 v-model="filterState.search"
                 type="text"
                 :placeholder="t('forklift.searchChecklists')"
                 class="min-h-[44px] rounded-lg border border-borderline bg-surface px-3 text-sm text-ink-primary focus:border-primary focus:outline-none lg:col-span-2"
             />
-            <select v-model="filterState.power_type" class="min-h-[44px] rounded-lg border border-borderline bg-surface px-3 text-sm text-ink-primary focus:border-primary focus:outline-none">
-                <option value="">{{ t('forklift.all') }}</option>
-                <option v-for="pt in powerTypes" :key="pt" :value="pt">{{ t('forklift.power_' + pt) }}</option>
-            </select>
             <select v-model="filterState.severity" class="min-h-[44px] rounded-lg border border-borderline bg-surface px-3 text-sm text-ink-primary focus:border-primary focus:outline-none">
                 <option value="">{{ t('forklift.all') }}</option>
                 <option v-for="sv in severities" :key="sv" :value="sv">{{ t('forklift.severity_' + sv) }}</option>
@@ -186,7 +182,6 @@ function localizedLabel(item: ForkliftChecklistItem): string {
                             <th class="px-4 py-3">{{ t('forklift.sortOrder') }}</th>
                             <th class="px-4 py-3">{{ t('forklift.checklistCode') }}</th>
                             <th class="px-4 py-3">{{ t('forklift.checklistItem') }}</th>
-                            <th class="px-4 py-3">{{ t('forklift.powerType') }}</th>
                             <th class="px-4 py-3">{{ t('forklift.severity') }}</th>
                             <th class="px-4 py-3">{{ t('forklift.status') }}</th>
                             <th v-if="canUpdate || canDelete" class="px-4 py-3 text-right">{{ t('forklift.actions') }}</th>
@@ -194,7 +189,7 @@ function localizedLabel(item: ForkliftChecklistItem): string {
                     </thead>
                     <tbody class="divide-y divide-borderline">
                         <tr v-if="items.data.length === 0">
-                            <td :colspan="canUpdate || canDelete ? 7 : 6" class="px-4 py-10 text-center text-ink-secondary">
+                            <td :colspan="canUpdate || canDelete ? 6 : 5" class="px-4 py-10 text-center text-ink-secondary">
                                 {{ t('forklift.emptyChecklists') }}
                             </td>
                         </tr>
@@ -204,9 +199,6 @@ function localizedLabel(item: ForkliftChecklistItem): string {
                             <td class="px-4 py-3">
                                 <div class="font-medium text-ink-primary">{{ localizedLabel(item) }}</div>
                                 <div class="mt-0.5 text-xs text-ink-secondary">{{ item.label_en }} · {{ item.label_ko }}</div>
-                            </td>
-                            <td class="whitespace-nowrap px-4 py-3">
-                                <StatusBadge :status="item.power_type">{{ t('forklift.power_' + item.power_type) }}</StatusBadge>
                             </td>
                             <td class="whitespace-nowrap px-4 py-3">
                                 <StatusBadge :status="item.severity">{{ t('forklift.severity_' + item.severity) }}</StatusBadge>
@@ -247,14 +239,7 @@ function localizedLabel(item: ForkliftChecklistItem): string {
                         <input v-model.number="form.sort_order" type="number" min="0" required class="w-full rounded-lg border border-borderline bg-surface px-3 py-2 text-sm text-ink-primary focus:border-primary focus:outline-none" />
                         <InputError :message="form.errors.sort_order" class="mt-1" />
                     </div>
-                    <div>
-                        <label class="mb-1 block text-xs font-semibold uppercase text-ink-secondary">{{ t('forklift.powerType') }}</label>
-                        <select v-model="form.power_type" class="w-full rounded-lg border border-borderline bg-surface px-3 py-2 text-sm text-ink-primary focus:border-primary focus:outline-none">
-                            <option v-for="pt in powerTypes" :key="pt" :value="pt">{{ t('forklift.power_' + pt) }}</option>
-                        </select>
-                        <InputError :message="form.errors.power_type" class="mt-1" />
-                    </div>
-                    <div>
+                    <div class="sm:col-span-2">
                         <label class="mb-1 block text-xs font-semibold uppercase text-ink-secondary">{{ t('forklift.severity') }}</label>
                         <select v-model="form.severity" class="w-full rounded-lg border border-borderline bg-surface px-3 py-2 text-sm text-ink-primary focus:border-primary focus:outline-none">
                             <option v-for="sv in severities" :key="sv" :value="sv">{{ t('forklift.severity_' + sv) }}</option>

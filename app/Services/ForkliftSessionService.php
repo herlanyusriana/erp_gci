@@ -440,6 +440,27 @@ final class ForkliftSessionService
             /** @var Forklift $forklift */
             $forklift = Forklift::query()->whereKey($lockedLog->forklift_id)->lockForUpdate()->firstOrFail();
 
+            $rawScanCode = trim((string) ($payload['qr_code'] ?? $payload['forklift_code'] ?? ''));
+            if ($rawScanCode === '') {
+                throw new ForkliftRuleException(
+                    'CHECKOUT_QR_REQUIRED',
+                    __('Scan ulang QR unit forklift terlebih dahulu sebelum Check-out.'),
+                    422,
+                    ['expected_forklift_code' => $forklift->code],
+                );
+            }
+
+            $parsedScan = $this->parseQrCode($rawScanCode);
+            $scannedForklift = $this->findForklift($parsedScan['code'], $parsedScan['forklift_id']);
+            if ($scannedForklift === null || $scannedForklift->id !== $forklift->id) {
+                throw new ForkliftRuleException(
+                    'CHECKOUT_QR_MISMATCH',
+                    __('QR forklift tidak cocok dengan unit sesi aktif (:code). Scan ulang QR pada unit yang Anda gunakan.', ['code' => $forklift->code]),
+                    422,
+                    ['expected_forklift_code' => $forklift->code],
+                );
+            }
+
             $hmEnd = round((float) $payload['hour_meter_end'], 1);
             if ($hmEnd < (float) $lockedLog->hour_meter_start) {
                 throw new ForkliftRuleException(
@@ -700,6 +721,13 @@ final class ForkliftSessionService
     {
         $operator = ForkliftOperator::query()->where('user_id', $user->id)->first();
 
+        if ($operator === null && $user->is_active && $user->hasPermission('forklift.operate')) {
+            $operator = ForkliftOperator::create([
+                'user_id' => $user->id,
+                'is_active' => true,
+            ]);
+        }
+
         return $this->validateLockedOperator($user, $operator, $plantNow ?? $this->plantNow());
     }
 
@@ -708,7 +736,7 @@ final class ForkliftSessionService
         if ($operator === null) {
             throw new ForkliftRuleException(
                 'OPERATOR_NOT_REGISTERED',
-                __('Akun ini belum terdaftar sebagai operator forklift (SIO).'),
+                __('Akun ini belum terdaftar sebagai operator forklift.'),
                 422,
             );
         }
@@ -718,19 +746,6 @@ final class ForkliftSessionService
                 'OPERATOR_INACTIVE',
                 __('Status operator forklift sedang nonaktif. Hubungi admin atau supervisor.'),
                 422,
-            );
-        }
-
-        if (! $operator->isSioValidOn($plantNow)) {
-            throw new ForkliftRuleException(
-                'SIO_EXPIRED',
-                __('Masa berlaku SIO telah habis. Hubungi supervisor untuk pembaruan SIO.'),
-                422,
-                [
-                    'sio_number' => $operator->sio_number,
-                    'sio_expired_date' => $operator->sio_expired_date?->toDateString(),
-                    'days_to_expiry' => $operator->daysToExpiry($plantNow),
-                ],
             );
         }
 
@@ -763,23 +778,6 @@ final class ForkliftSessionService
                 __('Unit :code sedang dinonaktifkan.', ['code' => $forklift->code]),
                 422,
                 ['forklift_code' => $forklift->code],
-            );
-        }
-
-        if ((float) $forklift->capacity_ton > (float) $operator->max_capacity_ton) {
-            throw new ForkliftRuleException(
-                'SIO_CAPACITY_EXCEEDED',
-                __('Kapasitas unit (:unitTon ton) melebihi batas kelas SIO Anda (:maxTon ton).', [
-                    'unitTon' => number_format((float) $forklift->capacity_ton, 2),
-                    'maxTon' => number_format((float) $operator->max_capacity_ton, 2),
-                ]),
-                422,
-                [
-                    'forklift_code' => $forklift->code,
-                    'forklift_capacity_ton' => (float) $forklift->capacity_ton,
-                    'operator_max_capacity_ton' => (float) $operator->max_capacity_ton,
-                    'sio_class' => $operator->sio_class,
-                ],
             );
         }
 

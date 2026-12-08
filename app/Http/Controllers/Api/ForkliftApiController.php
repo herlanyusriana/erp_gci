@@ -267,6 +267,8 @@ class ForkliftApiController extends Controller
 
         $validated = $request->validate([
             'idempotency_key' => ['required', 'string', 'max:64'],
+            'qr_code' => ['nullable', 'string', 'max:500'],
+            'forklift_code' => ['nullable', 'string', 'max:100'],
             'hour_meter_end' => ['required', 'numeric', 'min:0'],
             'battery_pct_end' => ['nullable', 'integer', 'min:0', 'max:100'],
             'fuel_level_end' => ['nullable', 'string', Rule::in(ForkliftUsageLog::FUEL_LEVELS)],
@@ -277,6 +279,8 @@ class ForkliftApiController extends Controller
         try {
             $closedLog = $this->sessionService->checkOut($request->user(), $usageLog, [
                 'idempotency_key' => $validated['idempotency_key'],
+                'qr_code' => $validated['qr_code'] ?? null,
+                'forklift_code' => $validated['forklift_code'] ?? null,
                 'hour_meter_end' => $validated['hour_meter_end'],
                 'battery_pct_end' => $validated['battery_pct_end'] ?? null,
                 'fuel_level_end' => $validated['fuel_level_end'] ?? null,

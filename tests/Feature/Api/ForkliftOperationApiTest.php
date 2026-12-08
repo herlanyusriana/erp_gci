@@ -116,34 +116,31 @@ it('authenticates forklift operator via mobile login and returns SIO status on /
     $this->getJson('/api/forklift/me')->assertForbidden();
 });
 
-it('resolves QR JSON and plain code and enforces SIO expiry, capacity, active exclusivity, and unit status', function (): void {
+it('resolves QR JSON and plain code, allows operation without SIO restrictions, and enforces active exclusivity and unit status', function (): void {
     $user = apiRoleUser('forklift-operator');
-    $operator = apiOperator($user, [
+    apiOperator($user, [
         'max_capacity_ton' => 3.00,
         'sio_expired_date' => now()->subDay()->toDateString(),
     ]);
-    $forklift = apiForklift(['code' => 'FL-RES-01', 'power_type' => Forklift::POWER_DIESEL, 'capacity_ton' => 2.50]);
+    $forklift = apiForklift(['code' => 'FL-RES-01', 'power_type' => Forklift::POWER_ELECTRIC, 'capacity_ton' => 2.50]);
 
     Sanctum::actingAs($user);
 
-    // 1. SIO expired
+    // 1. SIO tidak lagi memblokir operasional (expired maupun kapasitas lebih besar tetap lolos)
     $this->postJson('/api/forklift/resolve', ['code' => 'FL-RES-01'])
-        ->assertStatus(422)
-        ->assertJsonPath('error_code', 'SIO_EXPIRED');
-
-    // Perbarui SIO agar valid
-    $operator->update(['sio_expired_date' => now()->addMonths(3)->toDateString()]);
+        ->assertOk()
+        ->assertJsonPath('ok', true);
 
     // 2. QR asing (bukan forklift) ditolak
     $this->postJson('/api/forklift/resolve', [
         'code' => json_encode(['type' => 'machine', 'machine_code' => 'MC-01']),
     ])->assertStatus(422)->assertJsonPath('error_code', 'FORKLIFT_INVALID_QR');
 
-    // 3. Kapasitas unit melebihi kelas SIO
+    // 3. Unit berkapasitas besar juga tetap lolos tanpa batas kelas SIO
     $heavyUnit = apiForklift(['code' => 'FL-HVY-01', 'capacity_ton' => 5.00]);
     $this->postJson('/api/forklift/resolve', ['code' => 'FL-HVY-01'])
-        ->assertStatus(422)
-        ->assertJsonPath('error_code', 'SIO_CAPACITY_EXCEEDED');
+        ->assertOk()
+        ->assertJsonPath('data.forklift.code', 'FL-HVY-01');
 
     // 4. Unit inactive
     $inactiveUnit = apiForklift(['code' => 'FL-OFF-01', 'status' => Forklift::STATUS_INACTIVE]);
@@ -176,8 +173,8 @@ it('resolves QR JSON and plain code and enforces SIO expiry, capacity, active ex
         ->assertJsonPath('data.forklift.code', 'FL-RES-01');
 
     $codes = collect($res->json('data.checklist_items'))->pluck('code');
-    expect($codes)->toContain('CHK-BRAKE', 'CHK-DSL-ENG')
-        ->not->toContain('CHK-ELEC-BATT');
+    expect($codes)->toContain('CHK-BRAKE', 'CHK-ELEC-BATT')
+        ->not->toContain('CHK-DSL-ENG');
 });
 
 it('requires photo and notes on NG and blocks unit into maintenance on Critical NG without requiring HM or energy inputs', function (): void {
@@ -342,9 +339,25 @@ it('handles full Check-in (Minor NG warning + Electric/Diesel energy), Check-out
     $this->get("/api/forklift/media/inspection-result/{$ngResult->id}")->assertOk();
     $this->get("/api/forklift/media/usage-start/{$usageLog->id}")->assertOk();
 
+    // Check-out tanpa scan QR unit ditolak
+    $this->postJson("/api/forklift/sessions/{$usageId}/check-out", [
+        'idempotency_key' => 'out-noqr-'.uniqid(),
+        'hour_meter_end' => 306.0,
+        'battery_pct_end' => 45,
+    ])->assertStatus(422)->assertJsonPath('error_code', 'CHECKOUT_QR_REQUIRED');
+
+    // Check-out dengan QR unit lain ditolak
+    $this->postJson("/api/forklift/sessions/{$usageId}/check-out", [
+        'idempotency_key' => 'out-wrongqr-'.uniqid(),
+        'qr_code' => $dieselForklift->code,
+        'hour_meter_end' => 306.0,
+        'battery_pct_end' => 45,
+    ])->assertStatus(422)->assertJsonPath('error_code', 'CHECKOUT_QR_MISMATCH');
+
     // Check-out dengan HM < start ditolak
     $this->postJson("/api/forklift/sessions/{$usageId}/check-out", [
         'idempotency_key' => 'out-low-'.uniqid(),
+        'qr_code' => $electricForklift->code,
         'hour_meter_end' => 301.0,
         'battery_pct_end' => 45,
     ])->assertStatus(422)->assertJsonPath('error_code', 'INVALID_HOUR_METER');
@@ -352,6 +365,7 @@ it('handles full Check-in (Minor NG warning + Electric/Diesel energy), Check-out
     // Check-out sukses -> status available walau masih ada tiket minor terbuka
     $this->postJson("/api/forklift/sessions/{$usageId}/check-out", [
         'idempotency_key' => 'out-ok-'.uniqid(),
+        'qr_code' => $electricForklift->code,
         'hour_meter_end' => 306.0,
         'battery_pct_end' => 42,
         'end_notes' => 'Selesai pengisian baterai disiapkan',
@@ -377,6 +391,7 @@ it('handles full Check-in (Minor NG warning + Electric/Diesel energy), Check-out
     $dsUsageId = $dieselCheckIn->json('data.usage_log.id');
     $this->postJson("/api/forklift/sessions/{$dsUsageId}/check-out", [
         'idempotency_key' => 'ds-out-'.uniqid(),
+        'qr_code' => $dieselForklift->code,
         'hour_meter_end' => 453.0,
         'fuel_level_end' => '1/2',
     ])->assertOk()->assertJsonPath('data.usage_log.fuel_level_end', '1/2');

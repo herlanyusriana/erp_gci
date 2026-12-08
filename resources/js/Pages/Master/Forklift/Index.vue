@@ -164,20 +164,13 @@ function submitDelete() {
             </button>
         </div>
 
-        <form class="mb-5 grid gap-3 rounded-xl border border-borderline bg-surface p-4 shadow-sm sm:grid-cols-2 lg:grid-cols-5" @submit.prevent="applyFilters">
+        <form class="mb-5 grid gap-3 rounded-xl border border-borderline bg-surface p-4 shadow-sm sm:grid-cols-2 lg:grid-cols-4" @submit.prevent="applyFilters">
             <input
                 v-model="filterState.search"
                 type="text"
                 :placeholder="t('forklift.searchForklifts')"
                 class="min-h-[44px] rounded-lg border border-borderline bg-surface px-3 text-sm text-ink-primary focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20 lg:col-span-2"
             />
-            <select
-                v-model="filterState.power_type"
-                class="min-h-[44px] rounded-lg border border-borderline bg-surface px-3 text-sm text-ink-primary focus:border-primary focus:outline-none"
-            >
-                <option value="">{{ t('forklift.power_all') }}</option>
-                <option v-for="pt in powerTypes" :key="pt" :value="pt">{{ t('forklift.power_' + pt) }}</option>
-            </select>
             <select
                 v-model="filterState.status"
                 class="min-h-[44px] rounded-lg border border-borderline bg-surface px-3 text-sm text-ink-primary focus:border-primary focus:outline-none"
@@ -209,7 +202,6 @@ function submitDelete() {
                         <tr>
                             <th class="px-4 py-3">{{ t('forklift.code') }}</th>
                             <th class="px-4 py-3">{{ t('forklift.unitName') }}</th>
-                            <th class="px-4 py-3">{{ t('forklift.powerType') }}</th>
                             <th class="px-4 py-3 text-right">{{ t('forklift.capacityTon') }}</th>
                             <th class="px-4 py-3">{{ t('forklift.ownership') }}</th>
                             <th class="px-4 py-3 text-right">{{ t('forklift.currentHm') }}</th>
@@ -219,7 +211,7 @@ function submitDelete() {
                     </thead>
                     <tbody class="divide-y divide-borderline">
                         <tr v-if="forklifts.data.length === 0">
-                            <td colspan="8" class="px-4 py-10 text-center text-ink-secondary">
+                            <td colspan="7" class="px-4 py-10 text-center text-ink-secondary">
                                 {{ t('forklift.emptyForklifts') }}
                             </td>
                         </tr>
@@ -230,9 +222,6 @@ function submitDelete() {
                             <td class="px-4 py-3">
                                 <div class="font-medium text-ink-primary">{{ item.name }}</div>
                                 <div v-if="item.serial_number" class="text-xs text-ink-secondary">S/N: {{ item.serial_number }}</div>
-                            </td>
-                            <td class="whitespace-nowrap px-4 py-3">
-                                <StatusBadge :status="item.power_type" uppercase>{{ item.power_type }}</StatusBadge>
                             </td>
                             <td class="whitespace-nowrap px-4 py-3 text-right font-medium text-ink-primary">
                                 {{ Number(item.capacity_ton).toFixed(2) }} T
@@ -304,13 +293,6 @@ function submitDelete() {
                         <label class="mb-1 block text-xs font-semibold uppercase text-ink-secondary">{{ t('forklift.serialNumber') }}</label>
                         <input v-model="form.serial_number" type="text" class="w-full rounded-lg border border-borderline bg-surface px-3 py-2 text-sm text-ink-primary focus:border-primary focus:outline-none" />
                         <InputError :message="form.errors.serial_number" class="mt-1" />
-                    </div>
-                    <div>
-                        <label class="mb-1 block text-xs font-semibold uppercase text-ink-secondary">{{ t('forklift.powerType') }}</label>
-                        <select v-model="form.power_type" class="w-full rounded-lg border border-borderline bg-surface px-3 py-2 text-sm text-ink-primary focus:border-primary focus:outline-none">
-                            <option v-for="pt in powerTypes" :key="pt" :value="pt">{{ t('forklift.power_' + pt) }}</option>
-                        </select>
-                        <InputError :message="form.errors.power_type" class="mt-1" />
                     </div>
                     <div>
                         <label class="mb-1 block text-xs font-semibold uppercase text-ink-secondary">{{ t('forklift.capacityTon') }}</label>

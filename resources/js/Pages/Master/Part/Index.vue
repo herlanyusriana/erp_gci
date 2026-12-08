@@ -22,8 +22,27 @@ const props = defineProps<{
 const search = ref(props.filters.search ?? '');
 const type = ref(props.filters.type ?? '');
 
+watch(
+    () => [props.filters.search ?? '', props.filters.type ?? ''],
+    ([nextSearch, nextType]) => {
+        if (search.value !== nextSearch) {
+            search.value = nextSearch;
+        }
+        if (type.value !== nextType) {
+            type.value = nextType;
+        }
+    },
+);
+
 let timer: ReturnType<typeof setTimeout> | undefined;
 watch([search, type], () => {
+    if (
+        search.value === (props.filters.search ?? '')
+        && type.value === (props.filters.type ?? '')
+    ) {
+        return;
+    }
+
     clearTimeout(timer);
     timer = setTimeout(() => {
         router.get(route('parts.index'), {

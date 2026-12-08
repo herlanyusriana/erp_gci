@@ -64,7 +64,7 @@ class ForkliftController extends Controller
             'code' => ['required', 'string', 'max:50', Rule::unique('forklifts', 'code')->whereNull('deleted_at')],
             'name' => ['required', 'string', 'max:120'],
             'serial_number' => ['nullable', 'string', 'max:100'],
-            'power_type' => ['required', 'string', Rule::in(Forklift::POWER_TYPES)],
+            'power_type' => ['nullable', 'string', Rule::in(Forklift::POWER_TYPES)],
             'capacity_ton' => ['required', 'numeric', 'min:0.1', 'max:999.99'],
             'ownership' => ['required', 'string', Rule::in(Forklift::OWNERSHIPS)],
             'vendor_name' => [
@@ -87,7 +87,7 @@ class ForkliftController extends Controller
             'code' => strtoupper(trim($validated['code'])),
             'name' => trim($validated['name']),
             'serial_number' => isset($validated['serial_number']) ? trim((string) $validated['serial_number']) ?: null : null,
-            'power_type' => $validated['power_type'],
+            'power_type' => Forklift::POWER_ELECTRIC,
             'capacity_ton' => round((float) $validated['capacity_ton'], 2),
             'ownership' => $validated['ownership'],
             'vendor_name' => $validated['ownership'] === Forklift::OWNERSHIP_RENTED
@@ -119,7 +119,7 @@ class ForkliftController extends Controller
             ],
             'name' => ['required', 'string', 'max:120'],
             'serial_number' => ['nullable', 'string', 'max:100'],
-            'power_type' => ['required', 'string', Rule::in(Forklift::POWER_TYPES)],
+            'power_type' => ['nullable', 'string', Rule::in(Forklift::POWER_TYPES)],
             'capacity_ton' => ['required', 'numeric', 'min:0.1', 'max:999.99'],
             'ownership' => ['required', 'string', Rule::in(Forklift::OWNERSHIPS)],
             'vendor_name' => [
@@ -133,10 +133,6 @@ class ForkliftController extends Controller
             'status' => ['required', 'string', Rule::in(Forklift::STATUSES)],
             'notes' => ['nullable', 'string', 'max:2000'],
         ]);
-
-        if (in_array($forklift->status, [Forklift::STATUS_IN_USE, Forklift::STATUS_CHARGING], true) && $validated['power_type'] !== $forklift->power_type) {
-            return back()->with('error', __('Tipe tenaga unit tidak dapat diubah saat sedang digunakan atau mengisi daya.'));
-        }
 
         if ($forklift->status === Forklift::STATUS_IN_USE && $validated['status'] !== Forklift::STATUS_IN_USE) {
             return back()->with('error', __('Unit sedang memiliki sesi aktif. Gunakan Force Check-out terlebih dahulu.'));
@@ -165,7 +161,7 @@ class ForkliftController extends Controller
             'code' => strtoupper(trim($validated['code'])),
             'name' => trim($validated['name']),
             'serial_number' => isset($validated['serial_number']) ? trim((string) $validated['serial_number']) ?: null : null,
-            'power_type' => $validated['power_type'],
+            'power_type' => Forklift::POWER_ELECTRIC,
             'capacity_ton' => round((float) $validated['capacity_ton'], 2),
             'ownership' => $validated['ownership'],
             'vendor_name' => $validated['ownership'] === Forklift::OWNERSHIP_RENTED

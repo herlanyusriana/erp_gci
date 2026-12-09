@@ -455,15 +455,14 @@ function submitForceCheckout() {
 
 const forceChargingTarget = ref<ForkliftLiveUnit | null>(null);
 const forceChargingForm = useForm({
-    final_status: 'full',
-    final_battery_pct: '',
+    final_battery_pct: '100',
     close_reason: '',
 });
 
 function openForceChargingModal(unit: ForkliftLiveUnit) {
     forceChargingTarget.value = unit;
     forceChargingForm.reset();
-    forceChargingForm.final_status = 'full';
+    forceChargingForm.final_battery_pct = '100';
     forceChargingForm.clearErrors();
 }
 
@@ -849,8 +848,8 @@ const hasSioAlerts = computed(
                                     <div class="text-xs text-ink-secondary">{{ unit.active_session.usage_no }} · {{ t('forklift.activity_' + unit.active_session.activity_type) }}</div>
                                 </template>
                                 <template v-else-if="unit.active_charging">
-                                    <div class="font-medium text-ink-primary">{{ unit.active_charging.charging_area }}</div>
-                                    <div class="text-xs text-ink-secondary">{{ unit.active_charging.charging_no }} · {{ unit.active_charging.started_by_name }}</div>
+                                    <div class="font-medium text-ink-primary">{{ unit.active_charging.started_by_name }}</div>
+                                    <div class="text-xs text-ink-secondary">{{ unit.active_charging.charging_no }}</div>
                                 </template>
                                 <span v-else class="text-ink-secondary">—</span>
                             </td>
@@ -961,20 +960,13 @@ const hasSioAlerts = computed(
 
                 <div class="mt-4 space-y-4">
                     <div>
-                        <label class="mb-1 block text-xs font-semibold uppercase text-ink-secondary">{{ t('forklift.chargingFinalStatus') }}</label>
-                        <select v-model="forceChargingForm.final_status" required class="w-full rounded-lg border border-borderline bg-surface px-3 py-2 text-sm text-ink-primary focus:border-primary focus:outline-none">
-                            <option value="full">{{ t('forklift.chargingFinal_full') }}</option>
-                            <option value="cukup">{{ t('forklift.chargingFinal_cukup') }}</option>
-                        </select>
-                        <InputError :message="forceChargingForm.errors.final_status" class="mt-1" />
-                    </div>
-                    <div>
                         <label class="mb-1 block text-xs font-semibold uppercase text-ink-secondary">{{ t('forklift.chargingFinalPct') }}</label>
                         <input
                             v-model="forceChargingForm.final_battery_pct"
                             type="number"
                             min="0"
                             max="100"
+                            required
                             class="w-full rounded-lg border border-borderline bg-surface px-3 py-2 text-sm text-ink-primary focus:border-primary focus:outline-none"
                         />
                         <InputError :message="forceChargingForm.errors.final_battery_pct" class="mt-1" />

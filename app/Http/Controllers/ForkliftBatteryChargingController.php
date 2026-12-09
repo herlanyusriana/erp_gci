@@ -126,11 +126,9 @@ class ForkliftBatteryChargingController extends Controller
                     'shift' => '',
                     'jam_mulai' => ':',
                     'jam_selesai' => ':',
+                    'duration_label' => '',
                     'initial_battery_pct' => '%',
-                    'final_status' => '',
-                    'socket_cable_status' => '',
-                    'battery_water_status' => '',
-                    'area_cleanliness_status' => '',
+                    'final_battery_pct' => '%',
                     'pic_label' => '',
                 ];
 
@@ -147,11 +145,9 @@ class ForkliftBatteryChargingController extends Controller
                     'shift' => $entry->shift,
                     'jam_mulai' => $entry->started_at?->copy()->setTimezone($timezone)->format('H:i') ?? ':',
                     'jam_selesai' => $entry->ended_at?->copy()->setTimezone($timezone)->format('H:i') ?? ':',
+                    'duration_label' => $entry->duration_minutes !== null ? ($entry->duration_minutes.' mnt') : '-',
                     'initial_battery_pct' => $entry->initial_battery_pct.'%',
-                    'final_status' => $entry->final_status ? strtoupper($entry->final_status) : ($entry->status === ForkliftBatteryCharging::STATUS_BLOCKED_SOCKET_NG ? 'NG BLOCK' : 'CHARGING'),
-                    'socket_cable_status' => strtoupper($entry->socket_cable_status),
-                    'battery_water_status' => strtoupper($entry->battery_water_status),
-                    'area_cleanliness_status' => strtoupper($entry->area_cleanliness_status),
+                    'final_battery_pct' => $entry->final_battery_pct !== null ? ($entry->final_battery_pct.'%') : ($entry->status === ForkliftBatteryCharging::STATUS_CHARGING ? 'CHARGING' : '-'),
                     'pic_label' => $picEnd ? ($picStart.' / '.$picEnd) : $picStart,
                 ];
             }
@@ -210,8 +206,8 @@ class ForkliftBatteryChargingController extends Controller
         Gate::authorize('forceFinish', $charging);
 
         $validated = $request->validate([
-            'final_status' => ['required', 'string', Rule::in(ForkliftBatteryCharging::FINAL_STATUSES)],
-            'final_battery_pct' => ['nullable', 'integer', 'min:0', 'max:100'],
+            'final_status' => ['nullable', 'string', Rule::in(ForkliftBatteryCharging::FINAL_STATUSES)],
+            'final_battery_pct' => ['required', 'integer', 'min:0', 'max:100'],
             'close_reason' => ['required', 'string', 'min:3', 'max:1000'],
         ]);
 

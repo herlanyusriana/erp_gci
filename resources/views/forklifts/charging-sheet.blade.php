@@ -183,21 +183,20 @@
 <body>
     <div class="toolbar">
         <div>
-            <strong>FM-SHE-FL-01</strong> &mdash; {{ $monthLabel }} &bull; Unit: {{ $forkliftLabel }} &bull; Area: {{ $areaLabel }}
+            <strong>FM-SHE-FL-01</strong> &mdash; {{ $monthLabel }} &bull; Unit: {{ $forkliftLabel }}
         </div>
-        <button type="button" class="btn" onclick="window.print()">Cetak / Print FM-SHE-FL-01</button>
+        <button type="button" class="btn" onclick="window.print()">Cetak / Print</button>
     </div>
 
     <div class="sheet">
         <div class="title-banner">
-            CHECK SHEET HARIAN PENGISIAN DAYA AKI FORKLIFT ELEKTRIK
+            PENCATATAN PENGISIAN DAYA AKI FORKLIFT ELEKTRIK
         </div>
 
         <div class="meta-box">
             <div class="meta-line"><span>No. Dokumen:</span><strong>FM-SHE-FL-01</strong></div>
             <div class="meta-line"><span>Bulan / Tahun:</span><strong>{{ $monthLabel }}</strong></div>
             <div class="meta-line"><span>Unit / No. Forklift:</span><strong>{{ $forkliftLabel }}</strong></div>
-            <div class="meta-line"><span>Area Charging:</span><strong>{{ $areaLabel }}</strong></div>
         </div>
 
         <div class="section-title">A. Tabel Pencatatan Harian PIC</div>
@@ -207,17 +206,15 @@
                 <tr>
                     <th style="width: 34px;">Tgl</th>
                     @if ($showUnitColumn)
-                        <th style="width: 78px;">Unit</th>
+                        <th style="width: 84px;">Unit</th>
                     @endif
-                    <th style="width: 44px;">Shift</th>
-                    <th style="width: 62px;">Jam<br>Mulai</th>
-                    <th style="width: 62px;">Jam<br>Selesai</th>
-                    <th style="width: 68px;">Kapasitas<br>Awal (%)</th>
-                    <th style="width: 88px;">Status Akhir<br>(Full/Cukup)</th>
-                    <th style="width: 96px;">Kondisi Soket &amp; Kabel<br>(OK/NG)</th>
-                    <th style="width: 90px;">Level Air Aki<br>(OK/Tambah)</th>
-                    <th style="width: 104px;">Kebersihan Area &amp; Ventilasi<br>(OK/NG)</th>
-                    <th style="width: 104px;">PIC Mulai / Selesai</th>
+                    <th style="width: 48px;">Shift</th>
+                    <th style="width: 72px;">Jam<br>Mulai</th>
+                    <th style="width: 72px;">Jam<br>Selesai</th>
+                    <th style="width: 72px;">Durasi</th>
+                    <th style="width: 96px;">Baterai Awal<br>Start (%)</th>
+                    <th style="width: 96px;">Baterai Akhir<br>After (%)</th>
+                    <th style="width: 140px;">PIC Mulai / Selesai</th>
                 </tr>
             </thead>
             <tbody>
@@ -230,41 +227,13 @@
                         <td>{{ $row['shift'] }}</td>
                         <td>{{ $row['jam_mulai'] }}</td>
                         <td>{{ $row['jam_selesai'] }}</td>
+                        <td>{{ $row['duration_label'] }}</td>
                         <td>{{ $row['initial_battery_pct'] }}</td>
                         <td>
-                            @if ($row['final_status'] === 'FULL')
-                                <span class="ok">FULL</span>
-                            @elseif ($row['final_status'] === 'CUKUP')
-                                <span class="warn">CUKUP</span>
+                            @if ($row['final_battery_pct'] === 'CHARGING')
+                                <span class="warn">CHARGING</span>
                             @else
-                                <span class="muted">{{ $row['final_status'] }}</span>
-                            @endif
-                        </td>
-                        <td>
-                            @if ($row['socket_cable_status'] === 'OK')
-                                <span class="ok">&#10004; OK</span>
-                            @elseif ($row['socket_cable_status'] === 'NG')
-                                <span class="ng">&#10008; NG</span>
-                            @else
-                                <span class="muted">&mdash;</span>
-                            @endif
-                        </td>
-                        <td>
-                            @if ($row['battery_water_status'] === 'OK')
-                                <span class="ok">OK</span>
-                            @elseif ($row['battery_water_status'] === 'TAMBAH')
-                                <span class="warn">Tambah</span>
-                            @else
-                                <span class="muted">&mdash;</span>
-                            @endif
-                        </td>
-                        <td>
-                            @if ($row['area_cleanliness_status'] === 'OK')
-                                <span class="ok">OK</span>
-                            @elseif ($row['area_cleanliness_status'] === 'NG')
-                                <span class="ng">NG</span>
-                            @else
-                                <span class="muted">&mdash;</span>
+                                <span class="ok">{{ $row['final_battery_pct'] }}</span>
                             @endif
                         </td>
                         <td class="left">{{ $row['pic_label'] }}</td>

@@ -526,3 +526,34 @@ it('tracks overdue sessions across Friday Shift 3 midnight boundary using Produc
 
     Carbon::setTestNow();
 });
+
+it('supports direct battery-only check-in without P2H and QR check-out with remaining battery only', function (): void {
+    $opUser = apiRoleUser('forklift-operator');
+    apiOperator($opUser);
+    $forklift = apiForklift(['code' => 'FL-SIMPLE-01', 'current_hour_meter' => 120.0]);
+
+    Sanctum::actingAs($opUser);
+
+    $checkIn = $this->postJson('/api/forklift/check-in', [
+        'forklift_id' => $forklift->id,
+        'idempotency_key' => 'simple-in-'.uniqid(),
+        'battery_pct_start' => 83,
+    ])
+        ->assertStatus(201)
+        ->assertJsonPath('outcome', 'checked_in')
+        ->assertJsonPath('data.usage_log.battery_pct_start', 83)
+        ->assertJsonPath('data.forklift.status', Forklift::STATUS_IN_USE);
+
+    $usageId = (int) $checkIn->json('data.usage_log.id');
+
+    $this->postJson("/api/forklift/sessions/{$usageId}/check-out", [
+        'idempotency_key' => 'simple-out-'.uniqid(),
+        'qr_code' => $forklift->code,
+        'battery_pct_end' => 47,
+    ])
+        ->assertOk()
+        ->assertJsonPath('data.usage_log.battery_pct_start', 83)
+        ->assertJsonPath('data.usage_log.battery_pct_end', 47);
+
+    expect($forklift->fresh()->status)->toBe(Forklift::STATUS_AVAILABLE);
+});

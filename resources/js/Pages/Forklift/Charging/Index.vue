@@ -86,15 +86,14 @@ const exportUrl = computed(() => route('forklift-charging.export', queryParams()
 
 const forceTarget = ref<ForkliftBatteryCharging | null>(null);
 const forceForm = useForm({
-    final_status: 'full',
-    final_battery_pct: '',
+    final_battery_pct: '100',
     close_reason: '',
 });
 
 function openForceModal(record: ForkliftBatteryCharging) {
     forceTarget.value = record;
     forceForm.reset();
-    forceForm.final_status = 'full';
+    forceForm.final_battery_pct = '100';
     forceForm.clearErrors();
 }
 
@@ -190,13 +189,10 @@ function picEnd(record: ForkliftBatteryCharging): string | null {
                             <StatusBadge status="charging">{{ t('forklift.status_charging') }}</StatusBadge>
                         </div>
                         <div class="mt-1 text-xs text-ink-secondary">
-                            {{ item.charging_area }} · {{ t('forklift.shiftLabel', { shift: item.shift }) }} · {{ formatTime(item.started_at) }}
+                            {{ t('forklift.shiftLabel', { shift: item.shift }) }} · {{ formatTime(item.started_at) }}
                         </div>
                         <div class="mt-1 text-xs text-ink-secondary">
                             {{ t('forklift.chargingInitialPct') }}: <strong class="text-ink-primary">{{ item.initial_battery_pct }}%</strong> · {{ picStart(item) }}
-                        </div>
-                        <div v-if="item.has_she_warning" class="mt-2">
-                            <StatusBadge tone="warning">{{ t('forklift.sheWarningBadge') }}</StatusBadge>
                         </div>
                     </div>
                     <button
@@ -228,10 +224,6 @@ function picEnd(record: ForkliftBatteryCharging): string | null {
                 <option value="">{{ t('forklift.allUnits') }}</option>
                 <option v-for="u in electricUnits" :key="u.id" :value="String(u.id)">{{ u.code }} — {{ u.name }}</option>
             </select>
-            <select v-model="filterState.charging_area" class="min-h-[44px] rounded-lg border border-borderline bg-surface px-3 text-sm text-ink-primary focus:border-primary focus:outline-none">
-                <option value="">{{ t('forklift.allChargingAreas') }}</option>
-                <option v-for="area in chargingAreas" :key="area" :value="area">{{ area }}</option>
-            </select>
             <select v-model="filterState.shift" class="min-h-[44px] rounded-lg border border-borderline bg-surface px-3 text-sm text-ink-primary focus:border-primary focus:outline-none">
                 <option value="">{{ t('forklift.allShifts') }}</option>
                 <option v-for="s in shifts" :key="s" :value="s">{{ t('forklift.shiftLabel', { shift: s }) }}</option>
@@ -240,10 +232,6 @@ function picEnd(record: ForkliftBatteryCharging): string | null {
                 <option value="">{{ t('forklift.allStatuses') }}</option>
                 <option v-for="st in statuses" :key="st" :value="st">{{ t('forklift.chargingStatus_' + st) }}</option>
             </select>
-            <label class="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-borderline px-3 text-sm text-ink-primary">
-                <input v-model="filterState.only_warnings" type="checkbox" class="rounded border-borderline text-primary focus:ring-primary" />
-                <span>{{ t('forklift.onlySheWarnings') }}</span>
-            </label>
             <div class="flex gap-2">
                 <button type="submit" class="min-h-[44px] flex-1 rounded-lg bg-primary px-3 text-sm font-semibold text-white hover:bg-primary-hover">
                     {{ t('forklift.applyFilter') }}
@@ -262,9 +250,7 @@ function picEnd(record: ForkliftBatteryCharging): string | null {
                             <th class="px-4 py-3">{{ t('forklift.workDate') }}</th>
                             <th class="px-4 py-3">{{ t('forklift.code') }}</th>
                             <th class="px-4 py-3">{{ t('forklift.chargingStartedAt') }}</th>
-                            <th class="px-4 py-3">{{ t('forklift.chargingInitialPct') }}</th>
-                            <th class="px-4 py-3">{{ t('forklift.chargingSocketStatus') }}</th>
-                            <th class="px-4 py-3">{{ t('forklift.chargingWaterStatus') }}</th>
+                            <th class="px-4 py-3">{{ t('forklift.chargingInitialPct') }} → {{ t('forklift.chargingFinalPct') }}</th>
                             <th class="px-4 py-3">{{ t('forklift.chargingPic') }}</th>
                             <th class="px-4 py-3">{{ t('forklift.status') }}</th>
                             <th class="px-4 py-3 text-right">{{ t('forklift.actions') }}</th>
@@ -272,7 +258,7 @@ function picEnd(record: ForkliftBatteryCharging): string | null {
                     </thead>
                     <tbody class="divide-y divide-borderline">
                         <tr v-if="records.data.length === 0">
-                            <td colspan="9" class="px-4 py-10 text-center text-ink-secondary">{{ t('forklift.chargingEmpty') }}</td>
+                            <td colspan="7" class="px-4 py-10 text-center text-ink-secondary">{{ t('forklift.chargingEmpty') }}</td>
                         </tr>
                         <tr v-for="row in records.data" :key="row.id" class="hover:bg-background/60">
                             <td class="whitespace-nowrap px-4 py-3 text-xs">
@@ -281,7 +267,6 @@ function picEnd(record: ForkliftBatteryCharging): string | null {
                             </td>
                             <td class="px-4 py-3">
                                 <div class="font-semibold text-ink-primary">{{ row.forklift?.code ?? '-' }} · {{ row.forklift?.name ?? '' }}</div>
-                                <div class="text-xs text-ink-secondary">{{ row.charging_area }}</div>
                             </td>
                             <td class="whitespace-nowrap px-4 py-3 text-xs text-ink-primary">
                                 <div>{{ formatTime(row.started_at) }} → {{ formatTime(row.ended_at) }}</div>
@@ -290,29 +275,8 @@ function picEnd(record: ForkliftBatteryCharging): string | null {
                                 </div>
                             </td>
                             <td class="whitespace-nowrap px-4 py-3 text-xs">
-                                <div class="font-medium text-ink-primary">
+                                <div class="font-semibold text-ink-primary tabular-nums">
                                     {{ row.initial_battery_pct }}% → {{ row.final_battery_pct !== null ? row.final_battery_pct + '%' : '—' }}
-                                </div>
-                                <StatusBadge v-if="row.final_status" :status="row.final_status" class="mt-1">
-                                    {{ t('forklift.chargingFinal_' + row.final_status) }}
-                                </StatusBadge>
-                            </td>
-                            <td class="px-4 py-3 text-xs">
-                                <StatusBadge :status="row.socket_cable_status">
-                                    {{ t('forklift.chargingCheck_' + row.socket_cable_status) }}
-                                </StatusBadge>
-                                <div v-if="row.maintenance_log" class="mt-1">
-                                    <StatusBadge tone="danger">{{ row.maintenance_log.ticket_no }}</StatusBadge>
-                                </div>
-                            </td>
-                            <td class="px-4 py-3 text-xs">
-                                <div class="flex flex-wrap gap-1">
-                                    <StatusBadge :status="row.battery_water_status">
-                                        {{ t('forklift.chargingWater_' + row.battery_water_status) }}
-                                    </StatusBadge>
-                                    <StatusBadge :status="row.area_cleanliness_status">
-                                        Bay: {{ t('forklift.chargingCheck_' + row.area_cleanliness_status) }}
-                                    </StatusBadge>
                                 </div>
                             </td>
                             <td class="px-4 py-3 text-xs text-ink-primary">
@@ -352,19 +316,13 @@ function picEnd(record: ForkliftBatteryCharging): string | null {
 
                 <div class="mt-4 space-y-4">
                     <div>
-                        <label class="mb-1 block text-xs font-semibold uppercase text-ink-secondary">{{ t('forklift.chargingFinalStatus') }}</label>
-                        <select v-model="forceForm.final_status" required class="w-full rounded-lg border border-borderline bg-surface px-3 py-2 text-sm text-ink-primary focus:border-primary focus:outline-none">
-                            <option v-for="fs in finalStatuses" :key="fs" :value="fs">{{ t('forklift.chargingFinal_' + fs) }}</option>
-                        </select>
-                        <InputError :message="forceForm.errors.final_status" class="mt-1" />
-                    </div>
-                    <div>
                         <label class="mb-1 block text-xs font-semibold uppercase text-ink-secondary">{{ t('forklift.chargingFinalPct') }}</label>
                         <input
                             v-model="forceForm.final_battery_pct"
                             type="number"
                             min="0"
                             max="100"
+                            required
                             class="w-full rounded-lg border border-borderline bg-surface px-3 py-2 text-sm text-ink-primary focus:border-primary focus:outline-none"
                         />
                         <InputError :message="forceForm.errors.final_battery_pct" class="mt-1" />
@@ -399,8 +357,10 @@ function picEnd(record: ForkliftBatteryCharging): string | null {
                 </h2>
                 <div class="mt-4 grid gap-4 text-sm sm:grid-cols-2">
                     <div>
-                        <div class="text-xs font-semibold uppercase text-ink-secondary">{{ t('forklift.chargingArea') }}</div>
-                        <div class="font-medium text-ink-primary">{{ detailRecord.charging_area }}</div>
+                        <div class="text-xs font-semibold uppercase text-ink-secondary">{{ t('forklift.chargingInitialPct') }} → {{ t('forklift.chargingFinalPct') }}</div>
+                        <div class="font-semibold text-ink-primary tabular-nums">
+                            {{ detailRecord.initial_battery_pct }}% → {{ detailRecord.final_battery_pct !== null ? detailRecord.final_battery_pct + '%' : '—' }}
+                        </div>
                     </div>
                     <div>
                         <div class="text-xs font-semibold uppercase text-ink-secondary">{{ t('forklift.chargingPic') }}</div>

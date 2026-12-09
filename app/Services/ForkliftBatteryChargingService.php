@@ -129,9 +129,7 @@ final class ForkliftBatteryChargingService
 
                 $area = trim((string) ($payload['charging_area'] ?? ''));
                 if ($area === '') {
-                    throw ValidationException::withMessages([
-                        'charging_area' => [__('Area charging wajib diisi.')],
-                    ]);
+                    $area = '-';
                 }
 
                 $shift = isset($payload['shift']) && in_array((string) $payload['shift'], ForkliftBatteryCharging::SHIFTS, true)
@@ -139,9 +137,15 @@ final class ForkliftBatteryChargingService
                     : $shiftContext['shift'];
 
                 $initialBattery = (int) $payload['initial_battery_pct'];
-                $socketStatus = (string) $payload['socket_cable_status'];
-                $waterStatus = (string) $payload['battery_water_status'];
-                $cleanlinessStatus = (string) $payload['area_cleanliness_status'];
+                $socketStatus = isset($payload['socket_cable_status']) && in_array((string) $payload['socket_cable_status'], ForkliftBatteryCharging::SOCKET_STATUSES, true)
+                    ? (string) $payload['socket_cable_status']
+                    : ForkliftBatteryCharging::CHECK_OK;
+                $waterStatus = isset($payload['battery_water_status']) && in_array((string) $payload['battery_water_status'], ForkliftBatteryCharging::WATER_STATUSES, true)
+                    ? (string) $payload['battery_water_status']
+                    : ForkliftBatteryCharging::WATER_OK;
+                $cleanlinessStatus = isset($payload['area_cleanliness_status']) && in_array((string) $payload['area_cleanliness_status'], ForkliftBatteryCharging::CLEANLINESS_STATUSES, true)
+                    ? (string) $payload['area_cleanliness_status']
+                    : ForkliftBatteryCharging::CHECK_OK;
                 $notes = isset($payload['notes']) ? trim((string) $payload['notes']) : '';
                 $socketPhoto = ($payload['socket_photo'] ?? null) instanceof UploadedFile ? $payload['socket_photo'] : null;
 
@@ -321,11 +325,38 @@ final class ForkliftBatteryChargingService
             /** @var Forklift $forklift */
             $forklift = Forklift::query()->whereKey($locked->forklift_id)->lockForUpdate()->firstOrFail();
 
+            $rawQr = trim((string) ($payload['qr_code'] ?? $payload['forklift_code'] ?? ''));
+            if ($rawQr === '') {
+                throw new ForkliftRuleException(
+                    'CHARGING_FINISH_QR_REQUIRED',
+                    __('Scan QR unit forklift :code terlebih dahulu untuk menyelesaikan charging.', ['code' => $forklift->code]),
+                    422,
+                    ['forklift_code' => $forklift->code],
+                );
+            }
+
+            $parsedQr = $this->sessionService->parseQrCode($rawQr);
+            $matchedCode = $parsedQr['code'] !== '' && strcasecmp($parsedQr['code'], $forklift->code) === 0;
+            $matchedId = $parsedQr['forklift_id'] !== null && $parsedQr['forklift_id'] === $forklift->id;
+            if (! $matchedCode && ! $matchedId) {
+                throw new ForkliftRuleException(
+                    'CHARGING_FINISH_QR_MISMATCH',
+                    __('QR tidak sesuai. Harus scan unit :code yang sedang charging.', ['code' => $forklift->code]),
+                    422,
+                    ['expected_code' => $forklift->code, 'scanned_code' => $parsedQr['code']],
+                );
+            }
+
             $now = now();
             $durationMinutes = (int) max(0, $locked->started_at->diffInMinutes($now));
             $finalBattery = isset($payload['final_battery_pct']) && $payload['final_battery_pct'] !== '' && is_numeric($payload['final_battery_pct'])
                 ? (int) $payload['final_battery_pct']
                 : null;
+            $finalStatus = isset($payload['final_status']) && in_array((string) $payload['final_status'], ForkliftBatteryCharging::FINAL_STATUSES, true)
+                ? (string) $payload['final_status']
+                : ($finalBattery !== null && $finalBattery < 95
+                    ? ForkliftBatteryCharging::FINAL_STATUS_CUKUP
+                    : ForkliftBatteryCharging::FINAL_STATUS_FULL);
 
             $locked->update([
                 'status' => ForkliftBatteryCharging::STATUS_COMPLETED,
@@ -333,7 +364,7 @@ final class ForkliftBatteryChargingService
                 'finished_by_user_id' => $user->id,
                 'ended_at' => $now,
                 'duration_minutes' => $durationMinutes,
-                'final_status' => (string) $payload['final_status'],
+                'final_status' => $finalStatus,
                 'final_battery_pct' => $finalBattery,
                 'end_notes' => isset($payload['end_notes']) ? trim((string) $payload['end_notes']) ?: null : null,
                 'finish_idempotency_key' => $idempotencyKey,
@@ -379,13 +410,18 @@ final class ForkliftBatteryChargingService
             $finalBattery = isset($payload['final_battery_pct']) && $payload['final_battery_pct'] !== '' && is_numeric($payload['final_battery_pct'])
                 ? (int) $payload['final_battery_pct']
                 : null;
+            $finalStatus = isset($payload['final_status']) && in_array((string) $payload['final_status'], ForkliftBatteryCharging::FINAL_STATUSES, true)
+                ? (string) $payload['final_status']
+                : ($finalBattery !== null && $finalBattery < 95
+                    ? ForkliftBatteryCharging::FINAL_STATUS_CUKUP
+                    : ForkliftBatteryCharging::FINAL_STATUS_FULL);
 
             $locked->update([
                 'status' => ForkliftBatteryCharging::STATUS_FORCE_FINISHED,
                 'finished_by_user_id' => $supervisor->id,
                 'ended_at' => $now,
                 'duration_minutes' => $durationMinutes,
-                'final_status' => (string) $payload['final_status'],
+                'final_status' => $finalStatus,
                 'final_battery_pct' => $finalBattery,
                 'close_reason' => trim((string) $payload['close_reason']),
             ]);
@@ -504,9 +540,8 @@ final class ForkliftBatteryChargingService
             $activeCharging = $forklift->activeChargingLog()->with('startedByUser:id,name')->first();
             throw new ForkliftRuleException(
                 'FORKLIFT_CHARGING',
-                __('Unit :code sudah dalam proses pengisian daya aki di :area.', [
+                __('Unit :code sedang dalam proses charging.', [
                     'code' => $forklift->code,
-                    'area' => $activeCharging?->charging_area ?? '-',
                 ]),
                 422,
                 ['forklift_code' => $forklift->code, 'charging_no' => $activeCharging?->charging_no],

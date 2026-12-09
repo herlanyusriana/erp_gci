@@ -52,16 +52,31 @@
             display: flex;
             justify-content: space-between;
             align-items: center;
+            gap: 2mm;
             border-bottom: 1.5px solid #111827;
             padding-bottom: 2mm;
             margin-bottom: 2mm;
         }
+        .brand-wrap {
+            display: flex;
+            align-items: center;
+            gap: 1.8mm;
+            min-width: 0;
+        }
+        .brand-logo {
+            height: 5.5mm;
+            width: auto;
+            object-fit: contain;
+            display: block;
+            flex-shrink: 0;
+        }
         .brand {
-            font-size: 10px;
+            font-size: 9.5px;
             font-weight: 700;
-            letter-spacing: 0.04em;
+            letter-spacing: 0.03em;
             color: #24106C;
             text-transform: uppercase;
+            white-space: nowrap;
         }
         .unit-badge {
             font-size: 10px;
@@ -145,7 +160,10 @@
 
     <div class="sheet">
         <div class="header">
-            <span class="brand">Geum Cheon Indo · Forklift</span>
+            <div class="brand-wrap">
+                <img class="brand-logo" src="{{ asset('images/logo-mark.png') }}" alt="GCI">
+                <span class="brand">Geum Cheon Indo · Forklift</span>
+            </div>
             <span class="unit-badge">{{ strtoupper($forklift->power_type) }}</span>
         </div>
 
@@ -175,7 +193,7 @@
         </div>
 
         <div class="footer">
-            Scan via Forklift Tracker APK sebelum beroperasi (SIO &amp; P2H Wajib)
+            Scan via GCI Forklift APK sebelum &amp; sesudah beroperasi
         </div>
     </div>
 </body>

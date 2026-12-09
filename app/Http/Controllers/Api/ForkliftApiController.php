@@ -171,7 +171,7 @@ class ForkliftApiController extends Controller
             'activity_type' => ['nullable', 'string', Rule::in(ForkliftUsageLog::ACTIVITY_TYPES)],
             'start_notes' => ['nullable', 'string', 'max:1000'],
             'start_photo' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:2048'],
-            'checklist' => ['required', 'array', 'min:1'],
+            'checklist' => ['nullable', 'array'],
             'checklist.*.item_id' => ['required', 'integer'],
             'checklist.*.status' => ['required', 'string', Rule::in(['ok', 'ng'])],
             'checklist.*.notes' => ['nullable', 'string', 'max:1000'],
@@ -269,7 +269,7 @@ class ForkliftApiController extends Controller
             'idempotency_key' => ['required', 'string', 'max:64'],
             'qr_code' => ['nullable', 'string', 'max:500'],
             'forklift_code' => ['nullable', 'string', 'max:100'],
-            'hour_meter_end' => ['required', 'numeric', 'min:0'],
+            'hour_meter_end' => ['nullable', 'numeric', 'min:0'],
             'battery_pct_end' => ['nullable', 'integer', 'min:0', 'max:100'],
             'fuel_level_end' => ['nullable', 'string', Rule::in(ForkliftUsageLog::FUEL_LEVELS)],
             'end_notes' => ['nullable', 'string', 'max:1000'],
@@ -281,7 +281,7 @@ class ForkliftApiController extends Controller
                 'idempotency_key' => $validated['idempotency_key'],
                 'qr_code' => $validated['qr_code'] ?? null,
                 'forklift_code' => $validated['forklift_code'] ?? null,
-                'hour_meter_end' => $validated['hour_meter_end'],
+                'hour_meter_end' => $validated['hour_meter_end'] ?? null,
                 'battery_pct_end' => $validated['battery_pct_end'] ?? null,
                 'fuel_level_end' => $validated['fuel_level_end'] ?? null,
                 'end_notes' => $validated['end_notes'] ?? null,
@@ -442,12 +442,12 @@ class ForkliftApiController extends Controller
         $validated = $request->validate([
             'forklift_id' => ['required', 'integer', 'exists:forklifts,id'],
             'idempotency_key' => ['required', 'string', 'max:64'],
-            'charging_area' => ['required', 'string', 'max:100'],
+            'charging_area' => ['nullable', 'string', 'max:100'],
             'shift' => ['nullable', 'string', Rule::in(ForkliftBatteryCharging::SHIFTS)],
             'initial_battery_pct' => ['required', 'integer', 'min:0', 'max:100'],
-            'socket_cable_status' => ['required', 'string', Rule::in(ForkliftBatteryCharging::SOCKET_STATUSES)],
-            'battery_water_status' => ['required', 'string', Rule::in(ForkliftBatteryCharging::WATER_STATUSES)],
-            'area_cleanliness_status' => ['required', 'string', Rule::in(ForkliftBatteryCharging::CLEANLINESS_STATUSES)],
+            'socket_cable_status' => ['nullable', 'string', Rule::in(ForkliftBatteryCharging::SOCKET_STATUSES)],
+            'battery_water_status' => ['nullable', 'string', Rule::in(ForkliftBatteryCharging::WATER_STATUSES)],
+            'area_cleanliness_status' => ['nullable', 'string', Rule::in(ForkliftBatteryCharging::CLEANLINESS_STATUSES)],
             'notes' => ['nullable', 'string', 'max:1000'],
             'socket_photo' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:2048'],
         ]);
@@ -456,12 +456,12 @@ class ForkliftApiController extends Controller
             $result = $this->chargingService->startCharging($user, [
                 'forklift_id' => $validated['forklift_id'],
                 'idempotency_key' => $validated['idempotency_key'],
-                'charging_area' => $validated['charging_area'],
+                'charging_area' => $validated['charging_area'] ?? null,
                 'shift' => $validated['shift'] ?? null,
                 'initial_battery_pct' => $validated['initial_battery_pct'],
-                'socket_cable_status' => $validated['socket_cable_status'],
-                'battery_water_status' => $validated['battery_water_status'],
-                'area_cleanliness_status' => $validated['area_cleanliness_status'],
+                'socket_cable_status' => $validated['socket_cable_status'] ?? null,
+                'battery_water_status' => $validated['battery_water_status'] ?? null,
+                'area_cleanliness_status' => $validated['area_cleanliness_status'] ?? null,
                 'notes' => $validated['notes'] ?? null,
                 'socket_photo' => $request->file('socket_photo'),
             ]);
@@ -521,8 +521,10 @@ class ForkliftApiController extends Controller
 
         $validated = $request->validate([
             'idempotency_key' => ['required', 'string', 'max:64'],
-            'final_status' => ['required', 'string', Rule::in(ForkliftBatteryCharging::FINAL_STATUSES)],
-            'final_battery_pct' => ['nullable', 'integer', 'min:0', 'max:100'],
+            'qr_code' => ['nullable', 'string', 'max:255'],
+            'forklift_code' => ['nullable', 'string', 'max:100'],
+            'final_status' => ['nullable', 'string', Rule::in(ForkliftBatteryCharging::FINAL_STATUSES)],
+            'final_battery_pct' => ['required', 'integer', 'min:0', 'max:100'],
             'end_notes' => ['nullable', 'string', 'max:1000'],
         ]);
 

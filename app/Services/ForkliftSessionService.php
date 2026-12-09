@@ -229,15 +229,22 @@ final class ForkliftSessionService
 
                 $this->assertForkliftEligibleForOperator($forklift, $operator);
 
-                $requiredItems = ForkliftChecklistItem::query()
-                    ->forPowerType($forklift->power_type)
-                    ->get()
-                    ->keyBy('id');
+                $submittedChecklist = $payload['checklist'] ?? [];
+                if ($submittedChecklist !== []) {
+                    $requiredItems = ForkliftChecklistItem::query()
+                        ->forPowerType($forklift->power_type)
+                        ->get()
+                        ->keyBy('id');
 
-                [$evaluatedResults, $criticalNgItems, $minorNgItems] = $this->evaluateChecklist(
-                    $payload['checklist'] ?? [],
-                    $requiredItems,
-                );
+                    [$evaluatedResults, $criticalNgItems, $minorNgItems] = $this->evaluateChecklist(
+                        $submittedChecklist,
+                        $requiredItems,
+                    );
+                } else {
+                    $evaluatedResults = [];
+                    $criticalNgItems = [];
+                    $minorNgItems = [];
+                }
 
                 $criticalNgCount = count($criticalNgItems);
                 $minorNgCount = count($minorNgItems);
@@ -347,7 +354,12 @@ final class ForkliftSessionService
                     ]), 'ticket_no');
                 }
 
-                $hourMeterStart = round((float) $payload['hour_meter_start'], 1);
+                $hourMeterStart = isset($payload['hour_meter_start']) && is_numeric($payload['hour_meter_start'])
+                    ? round((float) $payload['hour_meter_start'], 1)
+                    : round((float) $forklift->current_hour_meter, 1);
+                $activityType = isset($payload['activity_type']) && in_array((string) $payload['activity_type'], ForkliftUsageLog::ACTIVITY_TYPES, true)
+                    ? (string) $payload['activity_type']
+                    : 'other';
                 $isElectric = $forklift->power_type === Forklift::POWER_ELECTRIC;
 
                 $usageLog = DocumentNumber::retry(fn () => ForkliftUsageLog::create([
@@ -358,7 +370,7 @@ final class ForkliftSessionService
                     'work_date' => $shiftContext['work_date'],
                     'shift' => $shiftContext['shift'],
                     'shift_end_at' => $shiftContext['shift_end_at']->copy()->utc(),
-                    'activity_type' => (string) $payload['activity_type'],
+                    'activity_type' => $activityType,
                     'status' => ForkliftUsageLog::STATUS_ACTIVE,
                     'checked_in_at' => now(),
                     'hour_meter_start' => $hourMeterStart,
@@ -461,7 +473,9 @@ final class ForkliftSessionService
                 );
             }
 
-            $hmEnd = round((float) $payload['hour_meter_end'], 1);
+            $hmEnd = isset($payload['hour_meter_end']) && is_numeric($payload['hour_meter_end'])
+                ? round((float) $payload['hour_meter_end'], 1)
+                : round((float) $lockedLog->hour_meter_start, 1);
             if ($hmEnd < (float) $lockedLog->hour_meter_start) {
                 throw new ForkliftRuleException(
                     'INVALID_HOUR_METER',
@@ -832,9 +846,8 @@ final class ForkliftSessionService
 
             throw new ForkliftRuleException(
                 'FORKLIFT_CHARGING',
-                __('Unit :code sedang dalam pengisian daya aki di :area.', [
+                __('Unit :code sedang dalam proses charging.', [
                     'code' => $forklift->code,
-                    'area' => $activeCharging?->charging_area ?? '-',
                 ]),
                 422,
                 [
@@ -1004,21 +1017,23 @@ final class ForkliftSessionService
     {
         $errors = [];
 
-        if (! isset($payload['hour_meter_start']) || ! is_numeric($payload['hour_meter_start'])) {
-            $errors['hour_meter_start'] = [__('Hour Meter awal wajib diisi.')];
-        } elseif ((float) $payload['hour_meter_start'] < (float) $forklift->current_hour_meter) {
-            throw new ForkliftRuleException(
-                'INVALID_HOUR_METER',
-                __('Hour Meter awal tidak boleh lebih kecil dari HM terakhir unit.'),
-                422,
-                ['current_hour_meter' => (float) $forklift->current_hour_meter],
-                ['hour_meter_start' => [__('Hour Meter awal minimal :min.', ['min' => $forklift->current_hour_meter])]],
-            );
+        if (isset($payload['hour_meter_start']) && $payload['hour_meter_start'] !== '' && is_numeric($payload['hour_meter_start'])) {
+            if ((float) $payload['hour_meter_start'] < (float) $forklift->current_hour_meter) {
+                throw new ForkliftRuleException(
+                    'INVALID_HOUR_METER',
+                    __('Hour Meter awal tidak boleh lebih kecil dari HM terakhir unit.'),
+                    422,
+                    ['current_hour_meter' => (float) $forklift->current_hour_meter],
+                    ['hour_meter_start' => [__('Hour Meter awal minimal :min.', ['min' => $forklift->current_hour_meter])]],
+                );
+            }
         }
 
-        $activity = (string) ($payload['activity_type'] ?? '');
-        if (! in_array($activity, ForkliftUsageLog::ACTIVITY_TYPES, true)) {
-            $errors['activity_type'] = [__('Aktivitas pemakaian wajib dipilih.')];
+        if (isset($payload['activity_type']) && (string) $payload['activity_type'] !== '') {
+            $activity = (string) $payload['activity_type'];
+            if (! in_array($activity, ForkliftUsageLog::ACTIVITY_TYPES, true)) {
+                $errors['activity_type'] = [__('Aktivitas pemakaian tidak valid.')];
+            }
         }
 
         if ($forklift->power_type === Forklift::POWER_ELECTRIC) {

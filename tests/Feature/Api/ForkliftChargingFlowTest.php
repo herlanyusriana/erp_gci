@@ -168,10 +168,11 @@ it('runs full two-stage electric charging across shifts, blocks operational reso
         ->assertJsonPath('data.mode', 'finish')
         ->assertJsonPath('data.active_charging.id', $chargingId);
 
-    // Finish charging by operator 2 on next shift
+    // Finish charging by operator 2 on next shift (requires matching QR code)
     $finishKey = 'chg-finish-'.uniqid();
     $this->postJson("/api/forklift/charging/{$chargingId}/finish", [
         'idempotency_key' => $finishKey,
+        'qr_code' => $electric->code,
         'final_status' => ForkliftBatteryCharging::FINAL_STATUS_FULL,
         'final_battery_pct' => 98,
         'end_notes' => 'Baterai penuh shift 2.',
@@ -185,6 +186,7 @@ it('runs full two-stage electric charging across shifts, blocks operational reso
     // Replay finish returns idempotently without error
     $this->postJson("/api/forklift/charging/{$chargingId}/finish", [
         'idempotency_key' => $finishKey,
+        'qr_code' => $electric->code,
         'final_status' => ForkliftBatteryCharging::FINAL_STATUS_FULL,
         'final_battery_pct' => 98,
     ])
@@ -289,7 +291,8 @@ it('serves FM-SHE-FL-01 web report, printable sheet, excel export, master guards
         ->assertOk()
         ->assertSee('FM-SHE-FL-01')
         ->assertSee('FL-EL-33')
-        ->assertSee('Warehouse East');
+        ->assertSee('18%')
+        ->assertDontSee('Area Charging');
     $this->actingAs($management)->get('/forklift-charging/export')->assertOk();
 
     // Master update/delete blocked while unit is charging
@@ -349,4 +352,63 @@ it('truncates forklift_battery_chargings and resets charging unit status on erp:
 
     expect(ForkliftBatteryCharging::query()->count())->toBe(0)
         ->and($electric->fresh()->status)->toBe(Forklift::STATUS_AVAILABLE);
+});
+
+it('supports simplified battery-only start and enforces QR re-scan + final battery on finish', function (): void {
+    $opUser = chargingRoleUser('forklift-operator');
+    chargingOperator($opUser);
+    $unit = chargingForklift(['code' => 'FL-EL-55']);
+    $otherUnit = chargingForklift(['code' => 'FL-EL-56']);
+
+    Sanctum::actingAs($opUser);
+
+    $startResp = $this->postJson('/api/forklift/charging/start', [
+        'forklift_id' => $unit->id,
+        'idempotency_key' => 'chg-simple-start-'.uniqid(),
+        'initial_battery_pct' => 25,
+    ])
+        ->assertOk()
+        ->assertJsonPath('outcome', 'charging_started')
+        ->assertJsonPath('data.charging.initial_battery_pct', 25)
+        ->assertJsonPath('data.forklift.status', Forklift::STATUS_CHARGING);
+
+    $chargingId = (int) $startResp->json('data.charging.id');
+
+    // Missing final_battery_pct rejected
+    $this->postJson("/api/forklift/charging/{$chargingId}/finish", [
+        'idempotency_key' => 'chg-simple-no-pct-'.uniqid(),
+        'qr_code' => $unit->code,
+    ])
+        ->assertStatus(422)
+        ->assertJsonValidationErrors(['final_battery_pct']);
+
+    // Missing QR code rejected
+    $this->postJson("/api/forklift/charging/{$chargingId}/finish", [
+        'idempotency_key' => 'chg-simple-no-qr-'.uniqid(),
+        'final_battery_pct' => 88,
+    ])
+        ->assertStatus(422)
+        ->assertJsonPath('error_code', 'CHARGING_FINISH_QR_REQUIRED');
+
+    // Wrong unit QR rejected
+    $this->postJson("/api/forklift/charging/{$chargingId}/finish", [
+        'idempotency_key' => 'chg-simple-wrong-qr-'.uniqid(),
+        'qr_code' => $otherUnit->code,
+        'final_battery_pct' => 88,
+    ])
+        ->assertStatus(422)
+        ->assertJsonPath('error_code', 'CHARGING_FINISH_QR_MISMATCH');
+
+    // Matching QR + final_battery_pct succeeds and derives final_status automatically
+    $this->postJson("/api/forklift/charging/{$chargingId}/finish", [
+        'idempotency_key' => 'chg-simple-ok-'.uniqid(),
+        'qr_code' => json_encode($unit->qrPayload(), JSON_THROW_ON_ERROR),
+        'final_battery_pct' => 88,
+    ])
+        ->assertOk()
+        ->assertJsonPath('data.charging.status', ForkliftBatteryCharging::STATUS_COMPLETED)
+        ->assertJsonPath('data.charging.initial_battery_pct', 25)
+        ->assertJsonPath('data.charging.final_battery_pct', 88)
+        ->assertJsonPath('data.charging.final_status', ForkliftBatteryCharging::FINAL_STATUS_CUKUP)
+        ->assertJsonPath('data.forklift.status', Forklift::STATUS_AVAILABLE);
 });

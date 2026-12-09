@@ -120,33 +120,55 @@ class ReleaseContextService
 
             $issuedForItem = $issuedByItemPart->get($it->id, collect())->keyBy(fn ($row) => (int) $row->part_id);
 
-            // Material yang ditampilkan: alokasi planner; bila belum ada, substitute
-            // aktif yang berstok. Main part BOM tidak pernah ditampilkan.
+            // Material yang ditampilkan: alokasi planner (ditandai di atas) plus
+            // seluruh substitute aktif lain yang berstok, supaya operator bisa
+            // melihat & memindai semua part pengganti yang tersedia. Main part
+            // BOM tetap acuan (tidak memegang stok).
             $allocations = $it->allocations->sortByDesc('qty')->values();
+            $substituteIds = $substitutesByMain->get($it->child_part_id, collect())
+                ->pluck('substitute_part_id')
+                ->map(fn ($id) => (int) $id)
+                ->unique()
+                ->values();
+            $stockedSubstituteIds = $substituteIds
+                ->filter(fn ($id) => ($stock[$id]['available_qty'] ?? 0) > 1e-9)
+                ->values();
 
-            if ($allocations->isNotEmpty()) {
-                $candidates = $allocations->map(fn ($a) => [
-                    'part_id' => (int) $a->part_id,
+            $candidates = [];
+            $seenCandidateIds = [];
+            foreach ($allocations as $a) {
+                $pid = (int) $a->part_id;
+                if (isset($seenCandidateIds[$pid])) {
+                    continue;
+                }
+                $seenCandidateIds[$pid] = true;
+                $candidates[] = [
+                    'part_id' => $pid,
                     'source' => 'allocation',
                     'allocation_qty' => round((float) $a->qty, 4),
-                ])->all();
-            } else {
-                $substituteIds = $substitutesByMain->get($it->child_part_id, collect())
-                    ->pluck('substitute_part_id')
-                    ->map(fn ($id) => (int) $id)
-                    ->values();
-                $withStock = $substituteIds->filter(fn ($id) => ($stock[$id]['available_qty'] ?? 0) > 1e-9);
+                ];
+            }
 
-                $candidates = ($withStock->isNotEmpty() ? $withStock : $substituteIds)
-                    ->map(fn ($id) => ['part_id' => $id, 'source' => 'substitute', 'allocation_qty' => null])
-                    ->values()
-                    ->all();
+            $extraSubstitutes = $candidates !== []
+                ? $stockedSubstituteIds
+                : ($stockedSubstituteIds->isNotEmpty() ? $stockedSubstituteIds : $substituteIds);
 
-                // Untuk item berbahan WIP dari WO lain (mis. blank hasil Press L+R),
-                // stok berada pada child_part_id itu sendiri.
-                if ($candidates === [] && strtoupper((string) ($it->childPart?->partType?->code ?? '')) === 'WIP' && $it->child_part_id !== null) {
-                    $candidates = [['part_id' => (int) $it->child_part_id, 'source' => 'wip', 'allocation_qty' => null]];
+            foreach ($extraSubstitutes as $subId) {
+                if (isset($seenCandidateIds[$subId])) {
+                    continue;
                 }
+                $seenCandidateIds[$subId] = true;
+                $candidates[] = [
+                    'part_id' => $subId,
+                    'source' => 'substitute',
+                    'allocation_qty' => null,
+                ];
+            }
+
+            // Untuk item berbahan WIP dari WO lain (mis. blank hasil Press L+R),
+            // stok berada pada child_part_id itu sendiri.
+            if ($candidates === [] && strtoupper((string) ($it->childPart?->partType?->code ?? '')) === 'WIP' && $it->child_part_id !== null) {
+                $candidates = [['part_id' => (int) $it->child_part_id, 'source' => 'wip', 'allocation_qty' => null]];
             }
 
             $materials = collect($candidates)->map(function (array $candidate) use ($stock, $uom, $parts, $it, $issuedForItem) {

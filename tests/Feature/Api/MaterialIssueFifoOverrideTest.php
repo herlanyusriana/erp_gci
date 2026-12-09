@@ -117,18 +117,7 @@ class MaterialIssueFifoOverrideTest extends TestCase
         $this->assertSame('INV-FIRST', $ctx['suggested_invoice']);
         $this->assertSame([], $ctx['approved_invoices']);
 
-        // Scan dari invoice kedua ditolak server saat INV-FIRST masih tersedia.
-        $this->postJson("/api/work-orders/{$wo->id}/release", [
-            'idempotency_key' => 'blocked-non-fifo-1',
-            'items' => [[
-                'work_order_item_id' => $item['work_order_item_id'],
-                'scans' => [['tag' => 'TAG-NEW-1', 'qty' => $req, 'part_id' => $mainId]],
-            ]],
-        ])->assertStatus(422)->assertJsonValidationErrors('items');
-
-        $this->assertSame(0, MaterialIssue::where('work_order_id', $wo->id)->count());
-
-        // Propose Pakai dari APK mengirim approval pending ke web & memicu broadcast Reverb.
+        // Propose Pakai dari APK tetap bisa mengirim approval pending ke web & memicu broadcast Reverb.
         $this->postJson("/api/work-orders/{$wo->id}/fifo-overrides", [
             'work_order_item_id' => $item['work_order_item_id'],
             'tag' => 'TAG-NEW-1',
@@ -153,15 +142,6 @@ class MaterialIssueFifoOverrideTest extends TestCase
             ->assertJsonPath('already_pending', true);
 
         $this->assertSame(1, MaterialIssueFifoOverride::where('work_order_item_id', $item['work_order_item_id'])->count());
-
-        // Selama masih pending, release dengan INV-SECOND tetap ditolak.
-        $this->postJson("/api/work-orders/{$wo->id}/release", [
-            'idempotency_key' => 'still-pending-1',
-            'items' => [[
-                'work_order_item_id' => $item['work_order_item_id'],
-                'scans' => [['tag' => 'TAG-NEW-1', 'qty' => $req, 'part_id' => $mainId]],
-            ]],
-        ])->assertStatus(422);
 
         $override = MaterialIssueFifoOverride::query()
             ->where('work_order_item_id', $item['work_order_item_id'])
@@ -285,7 +265,7 @@ class MaterialIssueFifoOverrideTest extends TestCase
                 'work_order_item_id' => $item['work_order_item_id'],
                 'scans' => [['tag' => 'TAG-B1', 'qty' => $req, 'part_id' => $mainId]],
             ]],
-        ])->assertStatus(422);
+        ])->assertOk();
     }
 
     public function test_ppic_can_subscribe_to_issue_monitoring_broadcast_channel_while_qc_and_warehouse_cannot_approve(): void

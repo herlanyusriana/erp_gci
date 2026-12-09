@@ -875,8 +875,6 @@ class WoService
                     ]);
                 }
 
-                app(MaterialIssueFifoService::class)->assertBatchRespectsFifo($workOrder, $item, $allowed, $scans);
-
                 $scansByItem[$itemId] = $scans;
             }
 

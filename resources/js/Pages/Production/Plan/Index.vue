@@ -663,11 +663,30 @@ function handleQtyInput(row: ModalRowDraft, key: DayKey) {
 
 function handleQdcToggle(row: ModalRowDraft, key: DayKey) {
     row[`${key}_qdc_touched`] = true;
-    for (const partner of findPairedTplPartners(row, key)) {
-        if (effectiveSeq(partner, key) !== effectiveSeq(row, key) || !hasMasterQdc(partner)) continue;
-        partner[`${key}_qdc`] = row[`${key}_qdc`];
-        partner[`${key}_qdc_touched`] = true;
+    const seq = effectiveSeq(row, key);
+    const machineId = row[`${key}_machine_id`];
+
+    // Sinkronkan QDC ke seluruh baris paralel pada mesin & Seq yang sama
+    // agar uncheck salah satu baris tidak tertahan oleh MAX(QDC) baris pasangannya.
+    for (const candidate of machinePlanForm.rows) {
+        if (candidate.work_order_id === row.work_order_id && candidate.origin_machine_id === row.origin_machine_id) continue;
+        if (candidate[`${key}_machine_id`] !== machineId) continue;
+        if (effectiveSeq(candidate, key) !== seq || !hasMasterQdc(candidate)) continue;
+        if (numOrZero(candidate[`${key}_qty`]) <= 0 && !findPairedTplPartners(row, key).includes(candidate)) continue;
+        candidate[`${key}_qdc`] = row[`${key}_qdc`];
+        candidate[`${key}_qdc_touched`] = true;
     }
+}
+
+function rowDayEstimateMinutes(row: ModalRowDraft, key: DayKey): { total: number; qdc: number } | null {
+    const qty = numOrZero(row[`${key}_qty`]);
+    if (qty <= 0 || row.cycle_time_seconds == null || Number(row.cycle_time_seconds) <= 0) return null;
+    const prodMinutes = (qty * Number(row.cycle_time_seconds)) / 60;
+    const qdcMinutes = row[`${key}_qdc`] && hasMasterQdc(row) ? Number(row.qdc_minutes) : 0;
+    return {
+        total: prodMinutes + qdcMinutes,
+        qdc: qdcMinutes,
+    };
 }
 
 function plannedSumForDraft(row: ModalRowDraft): number {
@@ -1903,6 +1922,20 @@ function submitInlineCreateWo() {
                                                 <span>{{ fmt(row.qdc_minutes) }}m</span>
                                             </label>
                                             <span v-else class="text-center text-[11px] text-ink-secondary">-</span>
+                                        </div>
+                                        <div
+                                            v-if="rowDayEstimateMinutes(row, key)"
+                                            class="mt-1 flex items-center justify-between gap-1 text-[11px] tabular-nums text-ink-secondary"
+                                        >
+                                            <span class="font-medium text-ink-primary">
+                                                {{ fmtMinutes(rowDayEstimateMinutes(row, key)!.total) }}
+                                            </span>
+                                            <span
+                                                v-if="rowDayEstimateMinutes(row, key)!.qdc > 0"
+                                                class="rounded bg-info/10 px-1 py-0.5 text-[10px] font-medium text-info"
+                                            >
+                                                +{{ fmt(rowDayEstimateMinutes(row, key)!.qdc) }}m QDC
+                                            </span>
                                         </div>
                                         <div
                                             v-if="isParallelRowInDay(row, key)"

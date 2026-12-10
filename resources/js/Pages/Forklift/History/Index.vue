@@ -149,10 +149,6 @@ function formatBattery(pct: number | null | undefined): string {
                 <option value="">{{ t('forklift.allOperators') }}</option>
                 <option v-for="op in operators" :key="op.id" :value="String(op.id)">{{ op.user?.name ?? op.sio_number }}</option>
             </select>
-            <select v-model="filterState.shift" class="min-h-[44px] rounded-lg border border-borderline bg-surface px-3 text-sm text-ink-primary focus:border-primary focus:outline-none">
-                <option value="">{{ t('forklift.allShifts') }}</option>
-                <option v-for="sh in shifts" :key="sh" :value="sh">{{ t('forklift.shiftLabel', { shift: sh }) }}</option>
-            </select>
             <select v-model="filterState.activity_type" class="min-h-[44px] rounded-lg border border-borderline bg-surface px-3 text-sm text-ink-primary focus:border-primary focus:outline-none">
                 <option value="">{{ t('forklift.allActivities') }}</option>
                 <option v-for="act in activities" :key="act" :value="act">{{ t('forklift.activity_' + act) }}</option>
@@ -195,7 +191,6 @@ function formatBattery(pct: number | null | undefined): string {
                             <td class="whitespace-nowrap px-4 py-3 font-mono font-semibold text-ink-primary">{{ log.usage_no }}</td>
                             <td class="whitespace-nowrap px-4 py-3 text-xs text-ink-secondary">
                                 <div class="font-medium text-ink-primary">{{ log.work_date }}</div>
-                                <div>{{ t('forklift.shiftLabel', { shift: log.shift }) }}</div>
                             </td>
                             <td class="px-4 py-3">
                                 <div class="font-semibold text-ink-primary">{{ log.forklift?.code ?? '-' }}</div>

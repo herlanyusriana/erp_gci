@@ -700,7 +700,7 @@ function formatDateTime(iso: string | null | undefined): string {
                             <th class="px-4 py-3">{{ t('forklift.code') }}</th>
                             <th class="px-4 py-3">{{ t('forklift.status') }}</th>
                             <th class="px-4 py-3">{{ t('forklift.activeOperator') }}</th>
-                            <th class="px-4 py-3">{{ t('forklift.shiftInfo') }}</th>
+                            <th class="px-4 py-3">{{ t('forklift.checkedInAt') }}</th>
                             <th class="px-4 py-3">{{ t('forklift.energyLevel') }}</th>
                             <th class="px-4 py-3">{{ t('forklift.openTicketColumn') }}</th>
                             <th v-if="canOperateActions" class="px-4 py-3 text-right">{{ t('forklift.actions') }}</th>
@@ -721,9 +721,6 @@ function formatDateTime(iso: string | null | undefined): string {
                             </td>
                             <td class="whitespace-nowrap px-4 py-3">
                                 <StatusBadge :status="unit.status">{{ t('forklift.status_' + unit.status) }}</StatusBadge>
-                                <StatusBadge v-if="unit.active_session?.is_overdue" tone="danger" class="ml-1">
-                                    {{ t('forklift.overdueBadge') }}
-                                </StatusBadge>
                             </td>
                             <td class="px-4 py-3">
                                 <template v-if="unit.active_session">
@@ -734,12 +731,10 @@ function formatDateTime(iso: string | null | undefined): string {
                             </td>
                             <td class="px-4 py-3 text-xs text-ink-secondary">
                                 <template v-if="unit.active_session">
-                                    <div class="font-medium text-ink-primary">{{ t('forklift.shiftLabel', { shift: unit.active_session.shift }) }}</div>
-                                    <div>{{ formatDateTime(unit.active_session.checked_in_at) }}</div>
+                                    <div class="font-medium text-ink-primary">{{ formatDateTime(unit.active_session.checked_in_at) }}</div>
                                 </template>
                                 <template v-else-if="unit.active_charging">
-                                    <div class="font-medium text-ink-primary">{{ t('forklift.shiftLabel', { shift: unit.active_charging.shift }) }}</div>
-                                    <div>{{ formatDateTime(unit.active_charging.started_at) }}</div>
+                                    <div class="font-medium text-ink-primary">{{ formatDateTime(unit.active_charging.started_at) }}</div>
                                 </template>
                                 <span v-else>—</span>
                             </td>

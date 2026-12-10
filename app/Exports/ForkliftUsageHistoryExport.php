@@ -29,7 +29,6 @@ class ForkliftUsageHistoryExport implements FromCollection, WithColumnWidths, Wi
         return [
             'Usage No',
             'Work Date',
-            'Shift',
             'Forklift Code',
             'Forklift Name',
             'Capacity (Ton)',
@@ -73,7 +72,6 @@ class ForkliftUsageHistoryExport implements FromCollection, WithColumnWidths, Wi
         return [
             $row->usage_no,
             $row->work_date?->toDateString() ?? '',
-            $row->shift,
             $row->forklift?->code ?? '',
             $row->forklift?->name ?? '',
             $row->forklift?->capacity_ton ?? '',

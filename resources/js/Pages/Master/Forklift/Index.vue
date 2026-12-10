@@ -65,7 +65,6 @@ const form = useForm({
     ownership: 'owned' as ForkliftOwnership,
     vendor_name: '',
     rental_end_date: '',
-    current_hour_meter: '0.0',
     status: 'available' as ForkliftStatus,
     notes: '',
 });
@@ -78,7 +77,6 @@ function openCreate() {
     form.ownership = 'owned';
     form.status = 'available';
     form.capacity_ton = '2.5';
-    form.current_hour_meter = '0.0';
     formOpen.value = true;
 }
 
@@ -93,7 +91,6 @@ function openEdit(item: Forklift) {
     form.ownership = item.ownership;
     form.vendor_name = item.vendor_name ?? '';
     form.rental_end_date = item.rental_end_date ?? '';
-    form.current_hour_meter = String(item.current_hour_meter);
     form.status = item.status;
     form.notes = item.notes ?? '';
     formOpen.value = true;
@@ -204,14 +201,13 @@ function submitDelete() {
                             <th class="px-4 py-3">{{ t('forklift.unitName') }}</th>
                             <th class="px-4 py-3 text-right">{{ t('forklift.capacityTon') }}</th>
                             <th class="px-4 py-3">{{ t('forklift.ownership') }}</th>
-                            <th class="px-4 py-3 text-right">{{ t('forklift.currentHm') }}</th>
                             <th class="px-4 py-3">{{ t('forklift.status') }}</th>
                             <th class="px-4 py-3 text-right">{{ t('forklift.actions') }}</th>
                         </tr>
                     </thead>
                     <tbody class="divide-y divide-borderline">
                         <tr v-if="forklifts.data.length === 0">
-                            <td colspan="7" class="px-4 py-10 text-center text-ink-secondary">
+                            <td colspan="6" class="px-4 py-10 text-center text-ink-secondary">
                                 {{ t('forklift.emptyForklifts') }}
                             </td>
                         </tr>
@@ -232,9 +228,6 @@ function submitDelete() {
                                     {{ item.vendor_name }}
                                     <span v-if="item.rental_end_date">({{ item.rental_end_date }})</span>
                                 </div>
-                            </td>
-                            <td class="whitespace-nowrap px-4 py-3 text-right font-mono text-ink-primary">
-                                {{ Number(item.current_hour_meter).toFixed(1) }}
                             </td>
                             <td class="whitespace-nowrap px-4 py-3">
                                 <StatusBadge :status="item.status">{{ t('forklift.status_' + item.status) }}</StatusBadge>
@@ -298,12 +291,6 @@ function submitDelete() {
                         <label class="mb-1 block text-xs font-semibold uppercase text-ink-secondary">{{ t('forklift.capacityTon') }}</label>
                         <input v-model="form.capacity_ton" type="number" step="0.01" min="0.1" required class="w-full rounded-lg border border-borderline bg-surface px-3 py-2 text-sm text-ink-primary focus:border-primary focus:outline-none" />
                         <InputError :message="form.errors.capacity_ton" class="mt-1" />
-                    </div>
-                    <div>
-                        <label class="mb-1 block text-xs font-semibold uppercase text-ink-secondary">{{ t('forklift.currentHm') }}</label>
-                        <input v-model="form.current_hour_meter" type="number" step="0.1" min="0" required class="w-full rounded-lg border border-borderline bg-surface px-3 py-2 text-sm text-ink-primary focus:border-primary focus:outline-none" />
-                        <p v-if="editing" class="mt-1 text-xs text-ink-secondary">{{ t('forklift.hmAdjustHint') }}</p>
-                        <InputError :message="form.errors.current_hour_meter" class="mt-1" />
                     </div>
                     <div>
                         <label class="mb-1 block text-xs font-semibold uppercase text-ink-secondary">{{ t('forklift.ownership') }}</label>

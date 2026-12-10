@@ -196,13 +196,14 @@ onUnmounted(() => {
 });
 
 const activeFleetTotal = computed(() => Math.max(0, props.summary.fleet.total - props.summary.fleet.inactive));
-const readyUnitsCount = computed(() => props.summary.fleet.available + props.summary.fleet.in_use + props.summary.fleet.charging);
+const readyUnitsCount = computed(() => props.summary.fleet.available + props.summary.fleet.in_use);
 const availabilityPct = computed(() =>
     activeFleetTotal.value > 0 ? Math.round((readyUnitsCount.value / activeFleetTotal.value) * 1000) / 10 : 0,
 );
 const utilizationPct = computed(() =>
     activeFleetTotal.value > 0 ? Math.round((props.summary.fleet.in_use / activeFleetTotal.value) * 1000) / 10 : 0,
 );
+const visibleStatuses = computed(() => props.statuses.filter((st) => st !== 'charging'));
 
 const fleetStatusSegments = computed(() => {
     const f = props.summary.fleet;
@@ -210,7 +211,6 @@ const fleetStatusSegments = computed(() => {
     const items = [
         { key: 'available', count: f.available, color: '#15803D', label: t('forklift.kpiAvailable') },
         { key: 'in_use', count: f.in_use, color: '#24106C', label: t('forklift.kpiInUse') },
-        { key: 'charging', count: f.charging, color: '#0369A1', label: t('forklift.kpiCharging') },
         { key: 'maintenance', count: f.maintenance, color: '#B91C1C', label: t('forklift.kpiMaintenance') },
         { key: 'inactive', count: f.inactive, color: '#64748B', label: t('forklift.status_inactive') },
     ];
@@ -280,8 +280,8 @@ const usageTrendData = computed<ChartData<'line'>>(() => ({
             pointBorderWidth: 2,
         },
         {
-            label: t('forklift.chartChargingSessions'),
-            data: props.charts.trend_7d.map((d) => d.charging_sessions),
+            label: t('forklift.sessionsUnit'),
+            data: props.charts.trend_7d.map((d) => d.sessions),
             borderColor: '#0369A1',
             backgroundColor: 'transparent',
             borderDash: [5, 4],
@@ -380,61 +380,9 @@ const topUnitsOptions = computed<ChartOptions<'bar'>>(() => ({
     },
 }));
 
-const p2hChartData = computed<ChartData<'bar'>>(() => ({
-    labels: props.charts.trend_7d.map((d) => d.label),
-    datasets: [
-        {
-            label: t('forklift.p2hPassed'),
-            data: props.charts.trend_7d.map((d) => d.p2h_passed),
-            backgroundColor: '#15803D',
-            borderRadius: 4,
-            stack: 'p2h',
-        },
-        {
-            label: t('forklift.p2hWarning'),
-            data: props.charts.trend_7d.map((d) => d.p2h_warning),
-            backgroundColor: '#B45309',
-            borderRadius: 4,
-            stack: 'p2h',
-        },
-        {
-            label: t('forklift.p2hFailed'),
-            data: props.charts.trend_7d.map((d) => d.p2h_failed),
-            backgroundColor: '#B91C1C',
-            borderRadius: 4,
-            stack: 'p2h',
-        },
-    ],
-}));
-
-const p2hChartOptions = computed<ChartOptions<'bar'>>(() => ({
-    responsive: true,
-    maintainAspectRatio: false,
-    animation: { duration: 750, easing: 'easeOutQuart' },
-    plugins: {
-        legend: { display: false },
-        tooltip: { backgroundColor: '#17202A', padding: 8, cornerRadius: 8 },
-    },
-    scales: {
-        x: {
-            stacked: true,
-            grid: { display: false },
-            ticks: { color: '#64748B', font: { size: 10 } },
-        },
-        y: {
-            stacked: true,
-            beginAtZero: true,
-            grid: { color: '#D9E2EC' },
-            border: { display: false },
-            ticks: { precision: 0, color: '#64748B', font: { size: 10 } },
-        },
-    },
-}));
-
 const forceTarget = ref<ForkliftLiveUnit | null>(null);
 const forceForm = useForm({
     close_reason: '',
-    hour_meter_end: '',
 });
 
 function openForceModal(unit: ForkliftLiveUnit) {
@@ -488,14 +436,6 @@ function formatDateTime(iso: string | null | undefined): string {
         minute: '2-digit',
     });
 }
-
-const hasSioAlerts = computed(
-    () =>
-        props.summary.sio_alerts.expired +
-            props.summary.sio_alerts.expiring_h7 +
-            props.summary.sio_alerts.expiring_h30 >
-        0,
-);
 </script>
 
 <template>
@@ -592,24 +532,19 @@ const hasSioAlerts = computed(
                     </div>
                 </div>
 
-                <!-- KPI 3: P2H Pass Rate (7d) -->
-                <div class="rounded-xl border border-borderline border-t-4 border-t-info bg-surface p-5 shadow-sm">
-                    <p class="text-xs font-semibold uppercase tracking-wider text-ink-secondary">{{ t('forklift.kpiP2hPassRate') }}</p>
+                <!-- KPI 3: Open Maintenance Tickets -->
+                <div class="rounded-xl border border-borderline border-t-4 border-t-danger bg-surface p-5 shadow-sm">
+                    <p class="text-xs font-semibold uppercase tracking-wider text-ink-secondary">{{ t('forklift.kpiOpenCritical') }}</p>
                     <div class="mt-2 flex items-baseline gap-2">
-                        <span class="text-3xl font-bold tabular-nums text-ink-primary">
-                            {{ charts.p2h_7d.total > 0 ? `${charts.p2h_7d.pass_rate.toFixed(1)}%` : '—' }}
-                        </span>
-                        <span class="text-xs text-ink-secondary">{{ charts.p2h_7d.total }} {{ t('forklift.p2hInspectionsCount') }}</span>
+                        <span class="text-3xl font-bold tabular-nums text-ink-primary">{{ summary.maintenance.open_critical }}</span>
+                        <span class="text-xs text-ink-secondary">{{ summary.fleet.maintenance }} {{ t('forklift.kpiMaintenance') }}</span>
                     </div>
-                    <div class="mt-3 h-2 w-full overflow-hidden rounded-full bg-background">
-                        <div
-                            class="h-full rounded-full bg-info transition-all duration-700"
-                            :style="{ width: `${charts.p2h_7d.total > 0 ? Math.min(100, charts.p2h_7d.pass_rate) : 0}%` }"
-                        />
+                    <div class="mt-3 text-xs text-ink-secondary">
+                        {{ t('forklift.kpiOverdue') }}: <strong class="tabular-nums text-warning">{{ summary.fleet.overdue_sessions }}</strong>
                     </div>
                 </div>
 
-                <!-- KPI 4: Operations & Charging Today -->
+                <!-- KPI 4: Operations Today -->
                 <div class="rounded-xl border border-borderline border-t-4 border-t-warning bg-surface p-5 shadow-sm">
                     <p class="text-xs font-semibold uppercase tracking-wider text-ink-secondary">{{ t('forklift.kpiTodayActivity') }}</p>
                     <div class="mt-2 flex items-baseline gap-2">
@@ -618,7 +553,6 @@ const hasSioAlerts = computed(
                     </div>
                     <div class="mt-3 flex items-center justify-between text-xs text-ink-secondary">
                         <span><strong class="tabular-nums text-ink-primary">{{ charts.today.sessions }}</strong> {{ t('forklift.sessionsUnit') }}</span>
-                        <span><strong class="tabular-nums text-info">{{ charts.today.charging_sessions }}</strong> {{ t('forklift.chargingSessionsUnit') }}</span>
                     </div>
                 </div>
             </div>
@@ -635,7 +569,7 @@ const hasSioAlerts = computed(
                             </span>
                             <span class="inline-flex items-center gap-1.5">
                                 <span class="h-0.5 w-4 border-t-2 border-dashed border-info" />
-                                {{ t('forklift.chartChargingSessions') }}
+                                {{ t('forklift.sessionsUnit') }}
                             </span>
                         </div>
                     </div>
@@ -676,9 +610,9 @@ const hasSioAlerts = computed(
                 </div>
             </div>
 
-            <!-- Row 3: Top 5 Active Forklifts (7d) + P2H Safety Compliance (7d) -->
+            <!-- Row 3: Top 5 Active Forklifts (7d) -->
             <div :class="isTvMode ? 'min-h-0 flex-1 gap-4' : 'gap-4'" class="grid grid-cols-1 lg:grid-cols-12">
-                <div class="flex min-h-0 flex-col rounded-xl border border-borderline bg-surface p-5 shadow-sm lg:col-span-6">
+                <div class="flex min-h-0 flex-col rounded-xl border border-borderline bg-surface p-5 shadow-sm lg:col-span-12">
                     <h2 class="flex-none text-sm font-bold uppercase tracking-wider text-ink-primary">{{ t('forklift.chartTopUnitsTitle') }}</h2>
                     <div v-if="charts.top_units_7d.length === 0" class="flex flex-1 items-center justify-center py-8 text-xs text-ink-secondary">
                         {{ t('forklift.noUsageData7d') }}
@@ -687,24 +621,10 @@ const hasSioAlerts = computed(
                         <Bar :data="topUnitsData" :options="topUnitsOptions" />
                     </div>
                 </div>
-
-                <div class="flex min-h-0 flex-col rounded-xl border border-borderline bg-surface p-5 shadow-sm lg:col-span-6">
-                    <div class="flex flex-none flex-wrap items-center justify-between gap-2">
-                        <h2 class="text-sm font-bold uppercase tracking-wider text-ink-primary">{{ t('forklift.chartP2hTitle') }}</h2>
-                        <div class="flex items-center gap-3 text-xs text-ink-secondary">
-                            <span class="inline-flex items-center gap-1"><span class="h-2.5 w-2.5 rounded-sm bg-success" /> {{ t('forklift.p2hPassed') }}</span>
-                            <span class="inline-flex items-center gap-1"><span class="h-2.5 w-2.5 rounded-sm bg-warning" /> {{ t('forklift.p2hWarning') }}</span>
-                            <span class="inline-flex items-center gap-1"><span class="h-2.5 w-2.5 rounded-sm bg-danger" /> {{ t('forklift.p2hFailed') }}</span>
-                        </div>
-                    </div>
-                    <div :class="isTvMode ? 'mt-3 min-h-0 flex-1' : 'mt-4 h-48'" class="relative w-full">
-                        <Bar :data="p2hChartData" :options="p2hChartOptions" />
-                    </div>
-                </div>
             </div>
 
             <template v-if="!isTvMode">
-            <div class="grid gap-3 sm:grid-cols-4 lg:grid-cols-7">
+            <div class="grid gap-3 sm:grid-cols-3 lg:grid-cols-6">
             <button type="button" class="rounded-xl border border-borderline bg-surface p-4 text-left shadow-sm transition hover:border-primary" @click="quickStatusFilter('')">
                 <div class="text-xs font-semibold uppercase text-ink-secondary">{{ t('forklift.kpiTotal') }}</div>
                 <div class="mt-1 text-2xl font-bold text-ink-primary">{{ summary.fleet.total }}</div>
@@ -716,10 +636,6 @@ const hasSioAlerts = computed(
             <button type="button" class="rounded-xl border border-borderline bg-surface p-4 text-left shadow-sm transition hover:border-info" @click="quickStatusFilter('in_use')">
                 <div class="text-xs font-semibold uppercase text-ink-secondary">{{ t('forklift.kpiInUse') }}</div>
                 <div class="mt-1 text-2xl font-bold text-info">{{ summary.fleet.in_use }}</div>
-            </button>
-            <button type="button" class="rounded-xl border border-borderline bg-surface p-4 text-left shadow-sm transition hover:border-info" @click="quickStatusFilter('charging')">
-                <div class="text-xs font-semibold uppercase text-ink-secondary">{{ t('forklift.kpiCharging') }}</div>
-                <div class="mt-1 text-2xl font-bold text-info">{{ summary.fleet.charging }}</div>
             </button>
             <button type="button" class="rounded-xl border border-borderline bg-surface p-4 text-left shadow-sm transition hover:border-danger" @click="quickStatusFilter('maintenance')">
                 <div class="text-xs font-semibold uppercase text-ink-secondary">{{ t('forklift.kpiMaintenance') }}</div>
@@ -735,35 +651,8 @@ const hasSioAlerts = computed(
             </Link>
         </div>
 
-        <div v-if="hasSioAlerts || summary.rental_alerts.length > 0" class="mb-6 grid gap-4 lg:grid-cols-2">
-            <div v-if="hasSioAlerts" class="rounded-xl border border-warning/40 bg-warning/10 p-4">
-                <div class="flex items-center justify-between gap-2">
-                    <h2 class="text-sm font-bold text-ink-primary">{{ t('forklift.sioAlertsTitle') }}</h2>
-                    <Link :href="route('forklift-operators.index')" class="text-xs font-semibold text-primary hover:underline">
-                        {{ t('forklift.tileOperators') }}
-                    </Link>
-                </div>
-                <p class="mt-1 text-xs text-ink-secondary">
-                    {{
-                        t('forklift.sioAlertSummary', {
-                            expired: summary.sio_alerts.expired,
-                            h7: summary.sio_alerts.expiring_h7,
-                            h30: summary.sio_alerts.expiring_h30,
-                        })
-                    }}
-                </p>
-                <div class="mt-3 flex flex-wrap gap-2">
-                    <StatusBadge
-                        v-for="op in summary.sio_alerts.items.slice(0, 6)"
-                        :key="op.id"
-                        :status="op.sio_status"
-                    >
-                        {{ op.name }} ({{ op.sio_expired_date }})
-                    </StatusBadge>
-                </div>
-            </div>
-
-            <div v-if="summary.rental_alerts.length > 0" class="rounded-xl border border-info/40 bg-info/10 p-4">
+        <div v-if="summary.rental_alerts.length > 0" class="mb-6">
+            <div class="rounded-xl border border-info/40 bg-info/10 p-4">
                 <div class="flex items-center justify-between gap-2">
                     <h2 class="text-sm font-bold text-ink-primary">{{ t('forklift.rentalAlertsTitle') }}</h2>
                     <Link :href="route('forklifts.index')" class="text-xs font-semibold text-primary hover:underline">
@@ -787,7 +676,7 @@ const hasSioAlerts = computed(
             />
             <select v-model="filterState.status" class="min-h-[44px] rounded-lg border border-borderline bg-surface px-3 text-sm text-ink-primary focus:border-primary focus:outline-none">
                 <option value="">{{ t('forklift.allStatuses') }}</option>
-                <option v-for="st in statuses" :key="st" :value="st">{{ t('forklift.status_' + st) }}</option>
+                <option v-for="st in visibleStatuses" :key="st" :value="st">{{ t('forklift.status_' + st) }}</option>
             </select>
             <label class="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-borderline px-3 text-sm text-ink-primary">
                 <input v-model="filterState.only_overdue" type="checkbox" class="rounded border-borderline text-primary focus:ring-primary" />
@@ -827,7 +716,7 @@ const hasSioAlerts = computed(
                             <td class="px-4 py-3">
                                 <div class="font-semibold text-ink-primary">{{ unit.code }} · {{ unit.name }}</div>
                                 <div class="mt-0.5 text-xs text-ink-secondary">
-                                    {{ t('forklift.power_' + unit.power_type) }} · {{ Number(unit.capacity_ton).toFixed(2) }} T · HM {{ Number(unit.current_hour_meter).toFixed(1) }}
+                                    {{ t('forklift.power_' + unit.power_type) }} · {{ Number(unit.capacity_ton).toFixed(2) }} T
                                 </div>
                             </td>
                             <td class="whitespace-nowrap px-4 py-3">
@@ -835,18 +724,11 @@ const hasSioAlerts = computed(
                                 <StatusBadge v-if="unit.active_session?.is_overdue" tone="danger" class="ml-1">
                                     {{ t('forklift.overdueBadge') }}
                                 </StatusBadge>
-                                <StatusBadge v-if="unit.active_charging?.has_she_warning" tone="warning" class="ml-1">
-                                    {{ t('forklift.sheWarningBadge') }}
-                                </StatusBadge>
                             </td>
                             <td class="px-4 py-3">
                                 <template v-if="unit.active_session">
                                     <div class="font-medium text-ink-primary">{{ unit.active_session.operator_name }}</div>
-                                    <div class="text-xs text-ink-secondary">{{ unit.active_session.usage_no }} · {{ t('forklift.activity_' + unit.active_session.activity_type) }}</div>
-                                </template>
-                                <template v-else-if="unit.active_charging">
-                                    <div class="font-medium text-ink-primary">{{ unit.active_charging.started_by_name }}</div>
-                                    <div class="text-xs text-ink-secondary">{{ unit.active_charging.charging_no }}</div>
+                                    <div class="text-xs text-ink-secondary">{{ unit.active_session.usage_no }}</div>
                                 </template>
                                 <span v-else class="text-ink-secondary">—</span>
                             </td>
@@ -921,18 +803,6 @@ const hasSioAlerts = computed(
                             class="w-full rounded-lg border border-borderline bg-surface px-3 py-2 text-sm text-ink-primary focus:border-primary focus:outline-none"
                         />
                         <InputError :message="forceForm.errors.close_reason" class="mt-1" />
-                    </div>
-                    <div>
-                        <label class="mb-1 block text-xs font-semibold uppercase text-ink-secondary">{{ t('forklift.optionalHmEnd') }}</label>
-                        <input
-                            v-model="forceForm.hour_meter_end"
-                            type="number"
-                            step="0.1"
-                            min="0"
-                            class="w-full rounded-lg border border-borderline bg-surface px-3 py-2 text-sm text-ink-primary focus:border-primary focus:outline-none"
-                        />
-                        <p class="mt-1 text-xs text-ink-secondary">{{ t('forklift.hmUnverifiedHint') }}</p>
-                        <InputError :message="forceForm.errors.hour_meter_end" class="mt-1" />
                     </div>
                 </div>
 

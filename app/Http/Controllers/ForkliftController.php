@@ -51,7 +51,7 @@ class ForkliftController extends Controller
                 'ownership' => $ownership,
             ],
             'powerTypes' => Forklift::POWER_TYPES,
-            'statuses' => Forklift::STATUSES,
+            'statuses' => array_values(array_diff(Forklift::STATUSES, [Forklift::STATUS_CHARGING])),
             'ownerships' => Forklift::OWNERSHIPS,
         ]);
     }
@@ -129,7 +129,7 @@ class ForkliftController extends Controller
                 'max:150',
             ],
             'rental_end_date' => ['nullable', 'date'],
-            'current_hour_meter' => ['required', 'numeric', 'min:0'],
+            'current_hour_meter' => ['nullable', 'numeric', 'min:0'],
             'status' => ['required', 'string', Rule::in(Forklift::STATUSES)],
             'notes' => ['nullable', 'string', 'max:2000'],
         ]);
@@ -170,7 +170,9 @@ class ForkliftController extends Controller
             'rental_end_date' => $validated['ownership'] === Forklift::OWNERSHIP_RENTED
                 ? ($validated['rental_end_date'] ?? null)
                 : null,
-            'current_hour_meter' => round((float) $validated['current_hour_meter'], 1),
+            'current_hour_meter' => isset($validated['current_hour_meter']) && $validated['current_hour_meter'] !== ''
+                ? round((float) $validated['current_hour_meter'], 1)
+                : (float) $forklift->current_hour_meter,
             'status' => $validated['status'],
             'notes' => isset($validated['notes']) ? trim((string) $validated['notes']) ?: null : null,
             'updated_by' => $request->user()?->id,

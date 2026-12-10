@@ -58,6 +58,7 @@ class MaterialIssueFifoService
         $targetUom = UomCatalog::canonical((string) $item->uom_rm);
 
         $stocks = PartStock::query()
+            ->usable()
             ->whereIn('part_id', $partIds)
             ->where('qty', '>', 0)
             ->with([

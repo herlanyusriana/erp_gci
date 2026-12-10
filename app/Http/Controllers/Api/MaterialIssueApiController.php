@@ -93,12 +93,26 @@ class MaterialIssueApiController extends Controller
                         AND sib.parent_part_id = woi.child_part_id
                         AND UPPER(COALESCE(sib.source, \'\')) <> \'SUBCON\'
                   )
-                  AND woi.qty_required > COALESCE((
+                  AND woi.qty_required > GREATEST(0, COALESCE((
                       SELECT SUM(mii.qty) FROM material_issue_items mii
                       JOIN material_issues mi ON mi.id = mii.material_issue_id
                       WHERE mi.status = \'posted\' AND mii.work_order_item_id = woi.id
-                  ), 0) + 1e-9
+                  ), 0) - COALESCE((
+                      SELECT SUM(COALESCE(mr.received_qty, mr.qty)) FROM material_returns mr
+                      WHERE mr.work_order_item_id = woi.id
+                        AND mr.deleted_at IS NULL
+                        AND mr.status <> \'cancelled\'
+                        AND (mr.replacement_requested = true OR mr.status IN (\'received_ok\', \'received_ng\'))
+                  ), 0)) + 1e-9
             ) AS material_complete')
+            ->selectRaw('COALESCE((
+                SELECT SUM(GREATEST(0, mr.qty - mr.replacement_fulfilled_qty))
+                FROM material_returns mr
+                WHERE mr.work_order_id = work_orders.id
+                  AND mr.deleted_at IS NULL
+                  AND mr.status <> \'cancelled\'
+                  AND mr.replacement_requested = true
+            ), 0) AS ng_replacement_qty')
             ->paginate(min(max((int) $request->input('per_page', 200), 1), 500));
 
         return response()->json([
@@ -119,6 +133,8 @@ class MaterialIssueApiController extends Controller
                     'issued_qty' => $issued,
                     'remaining_qty' => round(max(0.0, $planned - $issued), 4),
                     'material_complete' => (bool) $wo->material_complete,
+                    'ng_replacement_qty' => round((float) ($wo->ng_replacement_qty ?? 0), 4),
+                    'has_ng_replacement' => ((float) ($wo->ng_replacement_qty ?? 0)) > 1e-6,
                     'part' => $wo->part ? [
                         'id' => $wo->part->id,
                         'part_number' => $wo->part->part_number,
@@ -206,6 +222,7 @@ class MaterialIssueApiController extends Controller
         ]);
 
         $candidates = PartStock::query()
+            ->usable()
             ->with(['part:id,part_number,part_name,model', 'receive.arrivalItem.arrival.supplier:id,supplier_name'])
             ->whereRaw('LOWER(COALESCE(tag, \'\')) = ?', [mb_strtolower(trim($data['tag']))])
             ->where('qty', '>', 0)
@@ -843,6 +860,7 @@ class MaterialIssueApiController extends Controller
 
         if ($matched->isEmpty()) {
             $fallback = PartStock::query()
+                ->usable()
                 ->with('receive:id,invoice_no')
                 ->whereRaw('LOWER(COALESCE(tag, \'\')) = ?', [$tagKey])
                 ->where('qty', '>', 0)

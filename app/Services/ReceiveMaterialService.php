@@ -513,6 +513,7 @@ class ReceiveMaterialService
     {
         $equivalent = UomCatalog::equivalentCodes($uom);
         $stock = (float) PartStock::query()
+            ->usable()
             ->where('part_id', $partId)
             ->where('qty', '>', 0)
             ->when($equivalent !== [], fn ($q) => $q
@@ -541,6 +542,7 @@ class ReceiveMaterialService
         }
 
         $q = PartStock::query()
+            ->usable()
             ->whereIn('part_id', $ids)
             ->where('qty', '>', 0);
 
@@ -583,6 +585,7 @@ class ReceiveMaterialService
 
         return DB::transaction(function () use ($partId, $qtyNeed, $uom, $equivalent, $workOrderId, $workOrderItemId, $actorId) {
             $stocks = PartStock::query()
+                ->usable()
                 ->where('part_id', $partId)
                 ->where('qty', '>', 0)
                 ->when($equivalent !== [], fn ($q) => $q
@@ -670,6 +673,7 @@ class ReceiveMaterialService
 
         return DB::transaction(function () use ($tag, $partId, $qty, $workOrderId, $workOrderItemId, $actorId, $equivalent) {
             $stock = PartStock::query()
+                ->usable()
                 ->whereRaw('LOWER(COALESCE(tag, \'\')) = ?', [mb_strtolower($tag)])
                 ->where('qty', '>', 0)
                 ->when($partId !== null, fn ($q) => $q->where('part_id', $partId))
@@ -917,6 +921,7 @@ class ReceiveMaterialService
 
         DB::transaction(function () use ($partId, $qtyNeed, $uom, $workOrderId, &$result) {
             $stocksQ = PartStock::query()
+                ->usable()
                 ->where('part_id', $partId)
                 ->where('qty', '>', 0)
                 ->orderByRaw('received_at ASC NULLS LAST')

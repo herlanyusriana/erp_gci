@@ -47,6 +47,7 @@ class MaterialIssueBundleService
         }
 
         $candidates = PartStock::query()
+            ->usable()
             ->with([
                 'part:id,part_number,part_name,model',
                 'receive:id,invoice_no,arrival_item_id,bundle_count,bundle_qty,bundle_unit,packing_count,packing_type,packing_qty',
@@ -88,6 +89,7 @@ class MaterialIssueBundleService
         }
 
         $stock = PartStock::query()
+            ->usable()
             ->with([
                 'part:id,part_number,part_name,model',
                 'receive:id,invoice_no,arrival_item_id,bundle_count,bundle_qty,bundle_unit,packing_count,packing_type,packing_qty',
@@ -146,11 +148,23 @@ class MaterialIssueBundleService
      */
     public function issuedQty(WorkOrderItem $item): float
     {
-        return (float) DB::table('material_issue_items as mii')
+        $issued = (float) DB::table('material_issue_items as mii')
             ->join('material_issues as mi', 'mi.id', '=', 'mii.material_issue_id')
             ->where('mi.status', 'posted')
             ->where('mii.work_order_item_id', $item->id)
             ->sum('mii.qty');
+
+        $returnedOrReplacement = (float) DB::table('material_returns')
+            ->where('work_order_item_id', $item->id)
+            ->whereNull('deleted_at')
+            ->where('status', '!=', 'cancelled')
+            ->where(function ($q) {
+                $q->where('replacement_requested', true)
+                    ->orWhereIn('status', ['received_ok', 'received_ng']);
+            })
+            ->sum(DB::raw('COALESCE(received_qty, qty)'));
+
+        return max(0.0, round($issued - $returnedOrReplacement, 4));
     }
 
     /**

@@ -8,6 +8,7 @@ use App\Models\BomItem;
 use App\Models\ConfigMaster;
 use App\Models\MaterialIssue;
 use App\Models\MaterialIssueItem;
+use App\Models\MaterialReturn;
 use App\Models\Part;
 use App\Models\PartStock;
 use App\Models\PartSubstitute;
@@ -999,6 +1000,32 @@ class WoService
                                 'uom' => $alloc['uom'],
                                 'price' => $alloc['price'],
                             ]);
+                        }
+                        if ($taken > 1e-9) {
+                            $pendingReplacements = MaterialReturn::query()
+                                ->where('work_order_item_id', $it->id)
+                                ->where('replacement_requested', true)
+                                ->where('status', '!=', MaterialReturn::STATUS_CANCELLED)
+                                ->whereColumn('replacement_fulfilled_qty', '<', 'qty')
+                                ->lockForUpdate()
+                                ->orderBy('id')
+                                ->get();
+
+                            $allocForReplace = $taken;
+                            foreach ($pendingReplacements as $rep) {
+                                if ($allocForReplace <= 1e-9) {
+                                    break;
+                                }
+                                $needRep = max(0.0, (float) $rep->qty - (float) $rep->replacement_fulfilled_qty);
+                                $fill = min($needRep, $allocForReplace);
+                                $rep->update([
+                                    'replacement_fulfilled_qty' => round((float) $rep->replacement_fulfilled_qty + $fill, 4),
+                                ]);
+                                if ($issue->replacement_for_return_id === null) {
+                                    $issue->update(['replacement_for_return_id' => $rep->id]);
+                                }
+                                $allocForReplace -= $fill;
+                            }
                         }
                         if ($taken + 1e-9 < $required) {
                             $shortages[] = [

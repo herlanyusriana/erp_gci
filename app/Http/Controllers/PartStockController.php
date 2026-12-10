@@ -28,6 +28,7 @@ class PartStockController extends Controller
         $arrivalType = in_array($arrivalType, IncomingArrival::TYPES, true) ? $arrivalType : '';
 
         $stocks = PartStock::query()
+            ->usable()
             ->whereHas('part.partType', fn ($q) => match ($tab) {
                 'wip' => $q->whereRaw('UPPER(code) = ?', ['WIP']),
                 'fg' => $q->whereRaw('UPPER(code) = ?', ['FG']),

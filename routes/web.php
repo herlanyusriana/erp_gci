@@ -23,6 +23,7 @@ use App\Http\Controllers\MachineController;
 use App\Http\Controllers\MachineCycleTimeController;
 use App\Http\Controllers\ManufacturingDashboardController;
 use App\Http\Controllers\MaterialIssueController;
+use App\Http\Controllers\MaterialReturnController;
 use App\Http\Controllers\PartController;
 use App\Http\Controllers\PartPriceController;
 use App\Http\Controllers\PartStockController;
@@ -37,6 +38,7 @@ use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\PurchaseOrderController;
 use App\Http\Controllers\ReceiveController;
 use App\Http\Controllers\RoleController;
+use App\Http\Controllers\StockNgController;
 use App\Http\Controllers\SubcontractorController;
 use App\Http\Controllers\SupplierController;
 use App\Http\Controllers\TrolleyController;
@@ -91,6 +93,21 @@ Route::middleware(['auth'])->group(function () {
     Route::get('material-issues/work-order/{workOrder}/row', [MaterialIssueController::class, 'row'])->whereNumber('workOrder')->name('material-issues.row');
     Route::get('material-issues/{materialIssue}', [MaterialIssueController::class, 'show'])->whereNumber('materialIssue')->name('material-issues.show');
     Route::get('material-issues/{materialIssue}/print', [MaterialIssueController::class, 'print'])->whereNumber('materialIssue')->name('material-issues.print');
+
+    // Return Material & Stock NG (Monitoring & Cetak)
+    Route::middleware('permission:material_return.view,material_return.create,material_return.iqc_verify,material_return.receive')->group(function () {
+        Route::get('material-returns', [MaterialReturnController::class, 'index'])->name('material-returns.index');
+        Route::get('material-returns/export', [MaterialReturnController::class, 'export'])->name('material-returns.export');
+        Route::get('material-returns/{materialReturn}', [MaterialReturnController::class, 'show'])->whereNumber('materialReturn')->name('material-returns.show');
+        Route::get('material-returns/{materialReturn}/print', [MaterialReturnController::class, 'print'])->whereNumber('materialReturn')->name('material-returns.print');
+        Route::get('material-returns/{materialReturn}/label', [MaterialReturnController::class, 'label'])->whereNumber('materialReturn')->name('material-returns.label');
+        Route::get('material-returns/{materialReturn}/photos/{index}', [MaterialReturnController::class, 'photo'])->whereNumber(['materialReturn', 'index'])->name('material-returns.photo');
+    });
+
+    Route::middleware('permission:material_return.view,stock_ng.special_use,stock_ng.dispose')->group(function () {
+        Route::get('stock-ng', [StockNgController::class, 'index'])->name('stock-ng.index');
+        Route::get('stock-ng/{partStock}/label', [StockNgController::class, 'label'])->whereNumber('partStock')->name('stock-ng.label');
+    });
 
     // Outgoing — pengiriman barang jadi (FG)
     Route::get('deliveries', [DeliveryController::class, 'index'])->name('deliveries.index');

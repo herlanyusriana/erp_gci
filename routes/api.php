@@ -8,7 +8,9 @@ use App\Http\Controllers\Api\LabelHistoryApiController;
 use App\Http\Controllers\Api\LocationApiController;
 use App\Http\Controllers\Api\MaterialBoardApiController;
 use App\Http\Controllers\Api\MaterialIssueApiController;
+use App\Http\Controllers\Api\MaterialReturnApiController;
 use App\Http\Controllers\Api\ProductionReceiptController;
+use App\Http\Controllers\Api\StockNgApiController;
 use App\Http\Controllers\Api\WipBoardApiController;
 use App\Http\Controllers\ForkliftMediaController;
 use Illuminate\Http\Request;
@@ -86,6 +88,36 @@ Route::middleware(['auth:sanctum', 'throttle:api'])->group(function () {
     Route::delete('/machines/{machine}/downtimes/{downtime}', [MaterialIssueApiController::class, 'destroyDowntime']);
     Route::get('/wip-candidates', [MaterialIssueApiController::class, 'wipCandidates']);
     Route::get('/wip-board', [WipBoardApiController::class, 'index']);
+
+    // Return Material & Stock NG (APK Material Tracker)
+    Route::prefix('material-returns')->group(function () {
+        Route::post('/resolve-tag', [MaterialReturnApiController::class, 'resolveTag'])
+            ->middleware('permission:material_return.create');
+        Route::get('/', [MaterialReturnApiController::class, 'index'])
+            ->middleware('permission:material_return.view,material_return.create,material_return.iqc_verify,material_return.receive');
+        Route::post('/', [MaterialReturnApiController::class, 'store'])
+            ->middleware('permission:material_return.create');
+        Route::post('/{materialReturn}/iqc-verify', [MaterialReturnApiController::class, 'verifyIqc'])
+            ->whereNumber('materialReturn')
+            ->middleware('permission:material_return.iqc_verify');
+        Route::post('/{materialReturn}/receive', [MaterialReturnApiController::class, 'receive'])
+            ->whereNumber('materialReturn')
+            ->middleware('permission:material_return.receive');
+        Route::get('/{materialReturn}/photos/{index}', [MaterialReturnApiController::class, 'photo'])
+            ->whereNumber('materialReturn')
+            ->whereNumber('index')
+            ->middleware('permission:material_return.view,material_return.create,material_return.iqc_verify,material_return.receive')
+            ->name('api.material-returns.photo');
+    });
+
+    Route::prefix('stock-ng')->group(function () {
+        Route::get('/', [StockNgApiController::class, 'index'])
+            ->middleware('permission:material_return.view,stock_ng.special_use,stock_ng.dispose');
+        Route::post('/resolve-tag', [StockNgApiController::class, 'resolveTag'])
+            ->middleware('permission:stock_ng.special_use,stock_ng.dispose');
+        Route::post('/special-using', [StockNgApiController::class, 'executeUsage'])
+            ->middleware('permission:stock_ng.special_use,stock_ng.dispose');
+    });
 
     // Forklift Tracker APK
     Route::prefix('forklift')->group(function () {

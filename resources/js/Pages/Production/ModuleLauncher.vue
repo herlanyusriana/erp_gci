@@ -65,6 +65,24 @@ const items = computed(() => [
             'M11 12h2v2h-2zM15 12h2v2h-2zM11 16h2v2h-2zM15 16h2v2h-2z',
         ],
     },
+    {
+        href: '/material-returns',
+        title: t('materialReturn.title'),
+        subtitle: t('materialReturn.tileSubtitle'),
+        permission: ['material_return.view', 'material_return.create', 'material_return.iqc_verify', 'material_return.receive'],
+        paths: [
+            'M9 15L3 9m0 0l6-6M3 9h12a6 6 0 010 12h-3',
+        ],
+    },
+    {
+        href: '/stock-ng',
+        title: t('materialReturn.stockNgTitle'),
+        subtitle: t('materialReturn.stockNgTileSubtitle'),
+        permission: ['material_return.view', 'stock_ng.special_use', 'stock_ng.dispose'],
+        paths: [
+            'M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z',
+        ],
+    },
 ]);
 
 const visibleItems = computed(() => items.value.filter((it) => hasAnyPermission(it.permission)));

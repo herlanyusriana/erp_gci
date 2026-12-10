@@ -38,6 +38,7 @@ class PartStockTagService
         }
 
         $stocks = PartStock::query()
+            ->usable()
             ->whereIn('part_id', $partIds)
             ->where('qty', '>', 0)
             ->with([

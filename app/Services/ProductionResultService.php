@@ -15,6 +15,7 @@ use App\Models\WorkOrderConsumption;
 use App\Models\WorkOrderItem;
 use App\Models\WorkOrderMaterialBooking;
 use App\Support\MachineRouting;
+use App\Support\ProductionPeriods;
 use App\Support\UomCatalog;
 use Brick\Math\BigDecimal;
 use Brick\Math\Exception\MathException;
@@ -105,7 +106,16 @@ class ProductionResultService
                 }
             }
             $internalParents = $workOrder->items()->pluck('parent_part_id')->filter()->unique()->all();
-            $reportedAt = ! empty($data['result_date']) ? Carbon::parse($data['result_date']) : now();
+            $zone = (string) ConfigMaster::getValue('SYSTEM', 'timezone', 'Asia/Jakarta');
+            $shiftKey = isset($data['shift']) && array_key_exists((string) $data['shift'], ProductionPeriods::SHIFTS)
+                ? (string) $data['shift']
+                : null;
+            $now = now();
+            $reportedAt = ! empty($data['result_date'])
+                ? Carbon::parse($data['result_date'])
+                : ($shiftKey !== null
+                    ? (ProductionPeriods::sessionDate($shiftKey, $now, $zone) ?? $now->copy()->setTimezone($zone))
+                    : $now->copy()->setTimezone($zone));
             $uom = $parentPartId === (int) $workOrder->part_id
                 ? UomCatalog::PIECE
                 : (UomCatalog::normalize((string) $first->parent_uom) ?? UomCatalog::PIECE);
@@ -116,15 +126,19 @@ class ProductionResultService
             $backfilled = false;
 
             if ($periodStart !== null && $periodEnd !== null) {
-                $zone = (string) ConfigMaster::getValue('SYSTEM', 'timezone', 'Asia/Jakarta');
+                if ($shiftKey !== null && empty($data['result_date'])) {
+                    $nowLocal = $now->copy()->setTimezone($zone);
+                    $endOfPeriod = ProductionPeriods::periodEndAt($shiftKey, $periodEnd, $now, $zone);
+                    $backfilled = $endOfPeriod !== null && $nowLocal->greaterThan($endOfPeriod);
+                } else {
+                    // Bandingkan di zona pabrik: jam periode dibaca sebagai jam lokal,
+                    // bukan jam UTC. Laporan dianggap susulan bila waktu lapor melewati
+                    // akhir periode pada tanggal laporan itu.
+                    $reportedLocal = $reportedAt->copy()->setTimezone($zone);
+                    $endOfPeriod = $reportedLocal->copy()->setTimeFromTimeString($periodEnd);
 
-                // Bandingkan di zona pabrik: jam periode dibaca sebagai jam lokal,
-                // bukan jam UTC. Laporan dianggap susulan bila waktu lapor melewati
-                // akhir periode pada tanggal laporan itu.
-                $reportedLocal = $reportedAt->copy()->setTimezone($zone);
-                $endOfPeriod = $reportedLocal->copy()->setTimeFromTimeString($periodEnd);
-
-                $backfilled = $reportedLocal->greaterThan($endOfPeriod);
+                    $backfilled = $reportedLocal->greaterThan($endOfPeriod);
+                }
             }
 
             $operatorName = isset($data['operator_name']) && trim((string) $data['operator_name']) !== ''

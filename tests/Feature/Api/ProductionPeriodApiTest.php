@@ -90,7 +90,8 @@ class ProductionPeriodApiTest extends TestCase
 
     public function test_accepts_a_shift_three_period_that_already_ended_across_midnight(): void
     {
-        // 01:00 WIB: periode 23:30-00:30 milik shift 3 sudah tutup, boleh dilapor.
+        // 01:00 WIB: periode 23:30-00:30 milik shift 3 sudah tutup, boleh dilapor
+        // dan result_date otomatis tercatat pada tanggal mulai shift 3 (kemarin).
         $this->travelTo(Carbon::parse('2026-11-04 01:00:00', 'Asia/Jakarta'));
 
         $this->postJson("/api/work-orders/{$this->wo()->id}/results", $this->payload([
@@ -98,6 +99,39 @@ class ProductionPeriodApiTest extends TestCase
             'period_start' => '23:30',
             'period_end' => '00:30',
         ]))->assertOk();
+
+        $result = ProductionResult::where('work_order_id', $this->wo()->id)->sole();
+        $this->assertSame('2026-11-03', $result->result_date?->toDateString());
+        $this->assertTrue((bool) $result->is_backfilled);
+    }
+
+    public function test_accepts_yesterday_shift_three_backfill_at_0830_next_morning_with_yesterday_result_date(): void
+    {
+        // 08:30 WIB besok paginya: operator tetap bisa melapor semua periode shift 3
+        // kemarin (23:30-00:30 s/d 06:30-07:30) dan tersimpan di tanggal produksi kemarin.
+        $this->travelTo(Carbon::parse('2026-12-10 08:30:00', 'Asia/Jakarta'));
+
+        $this->postJson("/api/work-orders/{$this->wo()->id}/results", $this->payload([
+            'shift' => '3',
+            'period_start' => '23:30',
+            'period_end' => '00:30',
+        ]))->assertOk();
+
+        $this->postJson("/api/work-orders/{$this->wo()->id}/results", $this->payload([
+            'shift' => '3',
+            'period_start' => '06:30',
+            'period_end' => '07:30',
+        ]))->assertOk();
+
+        $results = ProductionResult::where('work_order_id', $this->wo()->id)
+            ->orderBy('id')
+            ->get();
+
+        $this->assertCount(2, $results);
+        $this->assertSame('2026-12-09', $results[0]->result_date?->toDateString());
+        $this->assertSame('2026-12-09', $results[1]->result_date?->toDateString());
+        $this->assertTrue((bool) $results[0]->is_backfilled);
+        $this->assertTrue((bool) $results[1]->is_backfilled);
     }
 
     public function test_rejects_a_period_whose_end_is_not_after_its_start(): void

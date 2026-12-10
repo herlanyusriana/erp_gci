@@ -32,22 +32,14 @@ class ForkliftUsageHistoryExport implements FromCollection, WithColumnWidths, Wi
             'Shift',
             'Forklift Code',
             'Forklift Name',
-            'Power Type',
             'Capacity (Ton)',
             'Operator',
-            'SIO No',
-            'Activity',
             'Status',
-            'P2H Result',
             'Checked In At',
             'Checked Out At',
-            'Duration (Min)',
-            'HM Start',
-            'HM End',
-            'HM Delta',
-            'HM Unverified',
-            'Energy Start',
-            'Energy End',
+            'Usage Duration',
+            'Battery Start (%)',
+            'Battery End (%)',
             'Closed By',
             'Close Reason',
         ];
@@ -59,13 +51,24 @@ class ForkliftUsageHistoryExport implements FromCollection, WithColumnWidths, Wi
      */
     public function map($row): array
     {
-        $isElectric = $row->forklift?->power_type === 'electric';
-        $energyStart = $isElectric
-            ? ($row->battery_pct_start !== null ? $row->battery_pct_start.'%' : '')
-            : ($row->fuel_level_start ?? '');
-        $energyEnd = $isElectric
-            ? ($row->battery_pct_end !== null ? $row->battery_pct_end.'%' : '')
-            : ($row->fuel_level_end ?? '');
+        $durationLabel = '';
+        if ($row->checked_in_at !== null && $row->checked_out_at !== null) {
+            $totalSeconds = (int) max(0, $row->checked_in_at->diffInSeconds($row->checked_out_at));
+            $hours = intdiv($totalSeconds, 3600);
+            $minutes = intdiv($totalSeconds % 3600, 60);
+            $seconds = $totalSeconds % 60;
+            $parts = [];
+            if ($hours > 0) {
+                $parts[] = $hours.' jam';
+            }
+            if ($minutes > 0 || $hours > 0) {
+                $parts[] = $minutes.' mnt';
+            }
+            $parts[] = $seconds.' dtk';
+            $durationLabel = implode(' ', $parts);
+        } elseif ($row->duration_minutes !== null) {
+            $durationLabel = $row->duration_minutes.' mnt';
+        }
 
         return [
             $row->usage_no,
@@ -73,22 +76,14 @@ class ForkliftUsageHistoryExport implements FromCollection, WithColumnWidths, Wi
             $row->shift,
             $row->forklift?->code ?? '',
             $row->forklift?->name ?? '',
-            strtoupper((string) ($row->forklift?->power_type ?? '')),
             $row->forklift?->capacity_ton ?? '',
             $row->operator?->user?->name ?? '',
-            $row->operator?->sio_number ?? '',
-            $row->activity_type,
             $row->status,
-            $row->inspection?->overall_result ?? '',
             $row->checked_in_at?->toDateTimeString() ?? '',
             $row->checked_out_at?->toDateTimeString() ?? '',
-            $row->duration_minutes ?? '',
-            $row->hour_meter_start,
-            $row->hour_meter_end ?? '',
-            $row->hm_delta ?? '',
-            $row->hm_unverified ? 'YES' : 'NO',
-            $energyStart,
-            $energyEnd,
+            $durationLabel,
+            $row->battery_pct_start !== null ? $row->battery_pct_start.'%' : '',
+            $row->battery_pct_end !== null ? $row->battery_pct_end.'%' : '',
             $row->closedBy?->name ?? '',
             $row->close_reason ?? '',
         ];
@@ -103,24 +98,16 @@ class ForkliftUsageHistoryExport implements FromCollection, WithColumnWidths, Wi
             'C' => 8,
             'D' => 14,
             'E' => 24,
-            'F' => 12,
-            'G' => 14,
-            'H' => 22,
+            'F' => 14,
+            'G' => 22,
+            'H' => 18,
             'I' => 20,
-            'J' => 22,
+            'J' => 20,
             'K' => 18,
-            'L' => 20,
-            'M' => 20,
+            'L' => 16,
+            'M' => 16,
             'N' => 20,
-            'O' => 14,
-            'P' => 12,
-            'Q' => 12,
-            'R' => 12,
-            'S' => 14,
-            'T' => 14,
-            'U' => 14,
-            'V' => 20,
-            'W' => 30,
+            'O' => 30,
         ];
     }
 

@@ -75,16 +75,45 @@ function formatDateTime(iso: string | null | undefined): string {
         day: '2-digit',
         hour: '2-digit',
         minute: '2-digit',
+        second: '2-digit',
     });
 }
 
-function energySummary(log: ForkliftUsageLog): string {
-    if (log.forklift?.power_type === 'electric') {
-        const s = log.battery_pct_start !== null ? `${log.battery_pct_start}%` : '—';
-        const e = log.battery_pct_end !== null ? `${log.battery_pct_end}%` : '—';
-        return `${s} → ${e}`;
+function formatClock(iso: string | null | undefined): string {
+    if (!iso) return '—';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '—';
+    return d.toLocaleTimeString([], {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+    });
+}
+
+function formatUsageDuration(log: ForkliftUsageLog): string {
+    if (log.checked_in_at && log.checked_out_at) {
+        const startMs = new Date(log.checked_in_at).getTime();
+        const endMs = new Date(log.checked_out_at).getTime();
+        if (!Number.isNaN(startMs) && !Number.isNaN(endMs) && endMs >= startMs) {
+            const totalSeconds = Math.floor((endMs - startMs) / 1000);
+            const hours = Math.floor(totalSeconds / 3600);
+            const minutes = Math.floor((totalSeconds % 3600) / 60);
+            const seconds = totalSeconds % 60;
+            const parts: string[] = [];
+            if (hours > 0) parts.push(`${hours} jam`);
+            if (minutes > 0 || hours > 0) parts.push(`${minutes} mnt`);
+            parts.push(`${seconds} dtk`);
+            return parts.join(' ');
+        }
     }
-    return `${log.fuel_level_start ?? '—'} → ${log.fuel_level_end ?? '—'}`;
+    if (log.duration_minutes !== null) {
+        return `${log.duration_minutes} mnt`;
+    }
+    return '—';
+}
+
+function formatBattery(pct: number | null | undefined): string {
+    return pct !== null && pct !== undefined ? `${pct}%` : '—';
 }
 </script>
 
@@ -151,9 +180,9 @@ function energySummary(log: ForkliftUsageLog): string {
                             <th class="px-4 py-3">{{ t('forklift.workDate') }}</th>
                             <th class="px-4 py-3">{{ t('forklift.code') }}</th>
                             <th class="px-4 py-3">{{ t('forklift.operatorName') }}</th>
-                            <th class="px-4 py-3">{{ t('forklift.activity') }}</th>
-                            <th class="px-4 py-3">{{ t('forklift.hmStartEnd') }}</th>
-                            <th class="px-4 py-3">{{ t('forklift.energyStartEnd') }}</th>
+                            <th class="px-4 py-3">{{ t('forklift.usageDuration') }}</th>
+                            <th class="px-4 py-3">{{ t('forklift.batteryStart') }}</th>
+                            <th class="px-4 py-3">{{ t('forklift.batteryEnd') }}</th>
                             <th class="px-4 py-3">{{ t('forklift.status') }}</th>
                             <th class="px-4 py-3 text-right">{{ t('forklift.actions') }}</th>
                         </tr>
@@ -174,23 +203,45 @@ function energySummary(log: ForkliftUsageLog): string {
                             </td>
                             <td class="px-4 py-3">
                                 <div class="font-medium text-ink-primary">{{ log.operator?.user?.name ?? '-' }}</div>
-                                <div class="text-xs text-ink-secondary">{{ log.operator?.sio_number ?? '' }}</div>
                             </td>
-                            <td class="px-4 py-3 text-xs text-ink-primary">
-                                <div>{{ t('forklift.activity_' + log.activity_type) }}</div>
-                                <StatusBadge v-if="log.inspection" :status="log.inspection.overall_result" class="mt-1">
-                                    {{ t('forklift.p2h_' + log.inspection.overall_result) }}
-                                </StatusBadge>
+                            <td class="whitespace-nowrap px-4 py-3 text-xs">
+                                <div class="font-semibold tabular-nums text-ink-primary">{{ formatUsageDuration(log) }}</div>
+                                <div class="text-ink-secondary tabular-nums">{{ formatClock(log.checked_in_at) }} → {{ formatClock(log.checked_out_at) }}</div>
                             </td>
-                            <td class="whitespace-nowrap px-4 py-3 font-mono text-xs text-ink-primary">
-                                <div>{{ Number(log.hour_meter_start).toFixed(1) }} → {{ log.hour_meter_end !== null ? Number(log.hour_meter_end).toFixed(1) : '—' }}</div>
-                                <div v-if="log.hm_delta !== null" class="text-ink-secondary">Δ {{ Number(log.hm_delta).toFixed(1) }}</div>
-                                <StatusBadge v-if="log.hm_unverified" tone="warning" class="mt-1">{{ t('forklift.hmUnverified') }}</StatusBadge>
+                            <td class="whitespace-nowrap px-4 py-3 text-xs">
+                                <div class="flex items-center gap-2">
+                                    <span class="font-semibold tabular-nums text-ink-primary">{{ formatBattery(log.battery_pct_start) }}</span>
+                                    <button
+                                        v-if="log.start_photo_path"
+                                        type="button"
+                                        class="overflow-hidden rounded border border-borderline transition hover:border-primary"
+                                        :title="t('forklift.startPhoto')"
+                                        @click="detailLog = log"
+                                    >
+                                        <img
+                                            :src="route('forklift-media.show', { type: 'usage-start', id: log.id })"
+                                            :alt="t('forklift.startPhoto')"
+                                            class="h-8 w-8 object-cover"
+                                        />
+                                    </button>
+                                </div>
                             </td>
-                            <td class="whitespace-nowrap px-4 py-3 text-xs text-ink-primary">
-                                <div>{{ energySummary(log) }}</div>
-                                <div v-if="log.duration_minutes !== null" class="text-ink-secondary">
-                                    {{ t('forklift.minutesUnit', { min: log.duration_minutes }) }}
+                            <td class="whitespace-nowrap px-4 py-3 text-xs">
+                                <div class="flex items-center gap-2">
+                                    <span class="font-semibold tabular-nums text-ink-primary">{{ formatBattery(log.battery_pct_end) }}</span>
+                                    <button
+                                        v-if="log.end_photo_path"
+                                        type="button"
+                                        class="overflow-hidden rounded border border-borderline transition hover:border-primary"
+                                        :title="t('forklift.endPhoto')"
+                                        @click="detailLog = log"
+                                    >
+                                        <img
+                                            :src="route('forklift-media.show', { type: 'usage-end', id: log.id })"
+                                            :alt="t('forklift.endPhoto')"
+                                            class="h-8 w-8 object-cover"
+                                        />
+                                    </button>
                                 </div>
                             </td>
                             <td class="whitespace-nowrap px-4 py-3">
@@ -221,6 +272,14 @@ function energySummary(log: ForkliftUsageLog): string {
                     <div>
                         <div class="text-xs font-semibold uppercase text-ink-secondary">{{ t('forklift.checkedOutAt') }}</div>
                         <div class="font-medium text-ink-primary">{{ formatDateTime(detailLog.checked_out_at) }}</div>
+                    </div>
+                    <div>
+                        <div class="text-xs font-semibold uppercase text-ink-secondary">{{ t('forklift.usageDuration') }}</div>
+                        <div class="font-semibold text-ink-primary tabular-nums">{{ formatUsageDuration(detailLog) }}</div>
+                    </div>
+                    <div>
+                        <div class="text-xs font-semibold uppercase text-ink-secondary">{{ t('forklift.batteryStart') }} | {{ t('forklift.batteryEnd') }}</div>
+                        <div class="font-semibold text-ink-primary tabular-nums">{{ formatBattery(detailLog.battery_pct_start) }} | {{ formatBattery(detailLog.battery_pct_end) }}</div>
                     </div>
                     <div v-if="detailLog.start_notes">
                         <div class="text-xs font-semibold uppercase text-ink-secondary">{{ t('forklift.notes') }} (Start)</div>

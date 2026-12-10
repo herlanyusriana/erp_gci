@@ -517,9 +517,6 @@ const hasSioAlerts = computed(
 
                 <div class="flex flex-wrap items-center gap-2">
                     <template v-if="!isTvMode">
-                        <Link :href="route('forklift-charging.index')" class="rounded-lg border border-borderline px-2.5 py-1.5 text-xs font-semibold text-ink-primary hover:bg-background">
-                            {{ t('forklift.tileCharging') }}
-                        </Link>
                         <Link :href="route('forklift-history.index')" class="rounded-lg border border-borderline px-2.5 py-1.5 text-xs font-semibold text-ink-primary hover:bg-background">
                             {{ t('forklift.tileHistory') }}
                         </Link>
@@ -866,9 +863,8 @@ const hasSioAlerts = computed(
                             </td>
                             <td class="whitespace-nowrap px-4 py-3 text-xs text-ink-primary">
                                 <template v-if="unit.active_session">
-                                    <div>HM: {{ Number(unit.active_session.hour_meter_start).toFixed(1) }}</div>
-                                    <div v-if="unit.active_session.battery_pct_start !== null">{{ unit.active_session.battery_pct_start }}%</div>
-                                    <div v-else-if="unit.active_session.fuel_level_start">{{ unit.active_session.fuel_level_start }}</div>
+                                    <div v-if="unit.active_session.battery_pct_start !== null">{{ unit.active_session.battery_pct_start }}% ({{ t('forklift.batteryStart') }})</div>
+                                    <span v-else class="text-ink-secondary">—</span>
                                 </template>
                                 <template v-else-if="unit.active_charging">
                                     <div>{{ unit.active_charging.initial_battery_pct }}% (Start)</div>

@@ -4,6 +4,8 @@ namespace Tests\Feature\Api;
 
 use App\Models\Machine;
 use App\Models\Part;
+use App\Models\ProductionPlan;
+use App\Models\ProductionPlanItem;
 use App\Models\ProductionResult;
 use App\Models\User;
 use App\Models\WorkOrder;
@@ -63,6 +65,7 @@ class ProductionSessionApiTest extends TestCase
     {
         // 09:30 WIB = 02:30 UTC.
         $this->travelTo(Carbon::parse('2026-01-15 02:30:00', 'UTC'));
+        $this->scheduleOnPlan($this->machine, $this->wo, $this->parentPart, '2026-01-15', 1, 500);
 
         $response = $this->getJson("/api/machines/{$this->machine->id}/production-session")->assertOk();
 
@@ -135,6 +138,7 @@ class ProductionSessionApiTest extends TestCase
     {
         // 09:30 WIB: shift berjalan = 1, tetapi operator memilih shift 2.
         $this->travelTo(Carbon::parse('2026-01-15 02:30:00', 'UTC'));
+        $this->scheduleOnPlan($this->machine, $this->wo, $this->parentPart, '2026-01-15', 1, 500);
 
         $data = $this->getJson("/api/machines/{$this->machine->id}/production-session?shift=2")
             ->assertOk()->json('data');
@@ -206,6 +210,8 @@ class ProductionSessionApiTest extends TestCase
             'work_order_id' => $wo->id, 'sequence' => 3, 'machine_id' => $tpl->id,
             'parent_part_id' => $wip3->id, 'child_part_id' => $wip2->id, 'uom_rm' => 'PCS', 'qty_required' => 500,
         ]);
+
+        $this->scheduleOnPlan($tpl, $wo, $wip3, now('Asia/Jakarta')->toDateString(), 1, 500);
 
         $response = $this->getJson("/api/machines/{$tpl->id}/production-session")->assertOk();
         $parts = $response->json('data.parts');
@@ -283,6 +289,7 @@ class ProductionSessionApiTest extends TestCase
     public function test_part_carries_target_produced_and_remaining_qty(): void
     {
         $this->travelTo(Carbon::parse('2026-01-15 02:30:00', 'UTC'));
+        $this->scheduleOnPlan($this->machine, $this->wo, $this->parentPart, '2026-01-15', 1, 500);
 
         $before = $this->getJson("/api/machines/{$this->machine->id}/production-session")
             ->assertOk()
@@ -355,6 +362,7 @@ class ProductionSessionApiTest extends TestCase
     {
         // 10:00 WIB -> periode 07:30 - 08:30 & 08:30 - 09:30 sudah selesai.
         $this->travelTo(Carbon::parse('2026-01-15 03:00:00', 'UTC'));
+        $this->scheduleOnPlan($this->machine, $this->wo, $this->parentPart, '2026-01-15', 1, 500);
 
         ProductionResult::create([
             'work_order_id' => $this->wo->id,
@@ -400,5 +408,68 @@ class ProductionSessionApiTest extends TestCase
         $this->assertSame($this->wo->wo_no, $data['downtimes'][0]['wo_no']);
         $this->assertSame($this->parentPart->part_number, $data['downtimes'][0]['part_number']);
         $this->assertSame($this->parentPart->model, $data['downtimes'][0]['model']);
+    }
+
+    public function test_session_parts_strictly_follow_production_plan_date_and_sequence(): void
+    {
+        $this->travelTo(Carbon::parse('2026-01-15 03:00:00', 'UTC'));
+
+        // Buat WO kedua di mesin yang sama, dijadwalkan di Seq #1, sementara $this->wo tidak dijadwalkan hari ini.
+        $wo2 = WorkOrder::create([
+            'wo_no' => 'WO-PLAN-FIRST-'.uniqid(),
+            'part_id' => Part::where('part_number', 'AAN30056405')->value('id'),
+            'qty' => 2000,
+            'status' => 'in_progress',
+        ]);
+        WorkOrderItem::create([
+            'work_order_id' => $wo2->id,
+            'sequence' => 1,
+            'machine_id' => $this->machine->id,
+            'parent_part_id' => $this->parentPart->id,
+            'parent_qty' => 1,
+            'parent_uom' => 'PCS',
+            'child_part_id' => Part::where('part_number', 'CBKG07256C')->value('id'),
+            'selected_part_id' => Part::where('part_number', 'CBKG07256C')->value('id'),
+            'child_qty' => 1,
+            'uom_rm' => 'KGM',
+            'qty_required' => 2000,
+        ]);
+
+        // Hanya $wo2 yang masuk Production Plan 2026-01-15 (Seq #1, target 800).
+        $this->scheduleOnPlan($this->machine, $wo2, $this->parentPart, '2026-01-15', 1, 800);
+
+        $parts = $this->getJson("/api/machines/{$this->machine->id}/production-session")
+            ->assertOk()
+            ->json('data.parts');
+
+        $this->assertCount(1, $parts);
+        $this->assertSame($wo2->wo_no, $parts[0]['wo_no']);
+        $this->assertSame(1, $parts[0]['plan_sequence']);
+        $this->assertEquals(800.0, (float) $parts[0]['plan_target_qty']);
+    }
+
+    private function scheduleOnPlan(
+        Machine $machine,
+        WorkOrder $wo,
+        Part $wipPart,
+        string $planDate,
+        int $seq,
+        float $targetD,
+    ): void {
+        $plan = ProductionPlan::firstOrCreate(
+            ['plan_date' => $planDate],
+            ['plan_no' => 'PP-'.str_replace('-', '', $planDate).'-'.uniqid(), 'status' => 'active'],
+        );
+
+        ProductionPlanItem::create([
+            'production_plan_id' => $plan->id,
+            'work_order_id' => $wo->id,
+            'machine_id' => $machine->id,
+            'fg_part_id' => $wo->part_id,
+            'wip_part_id' => $wipPart->id,
+            'sequence' => $seq,
+            'sequence_d' => $seq,
+            'target_d' => $targetD,
+        ]);
     }
 }

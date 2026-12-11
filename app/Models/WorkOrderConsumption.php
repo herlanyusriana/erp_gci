@@ -14,7 +14,7 @@ class WorkOrderConsumption extends Model
         'work_order_id', 'work_order_item_id', 'part_stock_id', 'part_id',
         'qty', 'uom',
         'invoice_no', 'supplier_name', 'source_tag',
-        'production_result_id', 'production_material_receipt_id', 'reversed_by',
+        'production_result_id', 'production_material_receipt_id', 'production_wip_receipt_id', 'reversed_by',
     ];
 
     protected $casts = [
@@ -49,5 +49,10 @@ class WorkOrderConsumption extends Model
     public function productionMaterialReceipt(): BelongsTo
     {
         return $this->belongsTo(ProductionMaterialReceipt::class);
+    }
+
+    public function productionWipReceipt(): BelongsTo
+    {
+        return $this->belongsTo(ProductionWipReceipt::class);
     }
 }

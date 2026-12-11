@@ -10,6 +10,7 @@ use App\Models\Part;
 use App\Models\PartStock;
 use App\Models\ProductionMaterialReceipt;
 use App\Models\ProductionResult;
+use App\Models\ProductionWipReceipt;
 use App\Models\WorkOrder;
 use App\Models\WorkOrderConsumption;
 use App\Models\WorkOrderItem;
@@ -145,12 +146,30 @@ class ProductionResultService
                 ? trim((string) $data['operator_name'])
                 : null;
 
+            $hasDownstreamStep = $workOrder->items()
+                ->where('child_part_id', $parentPartId)
+                ->exists();
+            $requestedRollover = (bool) ($data['is_rollover'] ?? false);
+            $rolloverTarget = ($requestedRollover && $hasDownstreamStep && $machine !== null)
+                ? app(ProductionPlanScheduleService::class)->rolloverTargetFor($machine)
+                : null;
+            if ($requestedRollover && $hasDownstreamStep && $rolloverTarget === null) {
+                throw ValidationException::withMessages([
+                    'is_rollover' => __('Mesin ini tidak memiliki jalur roll over otomatis ke proses selanjutnya.'),
+                ]);
+            }
+            $isRollover = $requestedRollover && $rolloverTarget !== null;
+            $wipHandoverRequired = $hasDownstreamStep && ! $goodDecimal->isZero();
+
             $result = ProductionResult::create([
                 'work_order_id' => $workOrder->id, 'parent_part_id' => $parentPartId,
                 'process_id' => $first->process_id, 'machine_id' => $machineId,
                 'result_date' => $reportedAt->toDateString(), 'shift' => $data['shift'] ?? null,
                 'period_start' => $periodStart, 'period_end' => $periodEnd,
-                'is_backfilled' => $backfilled, 'label_status' => 'pending',
+                'is_backfilled' => $backfilled,
+                'label_status' => $isRollover ? ProductionResult::LABEL_ROLLOVER : ProductionResult::LABEL_PENDING,
+                'is_rollover' => $isRollover,
+                'wip_handover_required' => $wipHandoverRequired,
                 'qty_good' => (string) $goodDecimal, 'qty_reject' => (string) $rejectDecimal, 'uom' => $uom,
                 'reported_by' => $actorId, 'operator_name' => $operatorName, 'notes' => $data['notes'] ?? null,
                 'idempotency_key' => $idempotencyKey,
@@ -219,41 +238,51 @@ class ProductionResultService
                         }
                     }
 
-                    $taken = BigDecimal::zero();
-                    // Untuk WIP internal, jangan filter UOM dengan uom_rm BOM (karena di BOM
-                    // sering tertulis SHEET padahal WIP fisiknya ber-UOM PCS).
-                    // part_id WIP sudah spesifik dan unik untuk part tersebut.
-                    foreach ($this->stockService->consumeFifoByUom((int) $childId, (string) $need, null, $workOrder->id) as $allocation) {
-                        $taken = $taken->plus($allocation['take_qty']);
+                    $usesWipHandover = ProductionResult::query()
+                        ->where('work_order_id', $workOrder->id)
+                        ->where('parent_part_id', $childId)
+                        ->where('wip_handover_required', true)
+                        ->exists();
 
-                        // Wariskan nota & supplier asal dari konsumsi yang menghasilkan WIP ini
-                        $sourceInv = WorkOrderConsumption::query()
-                            ->whereHas('productionResult', fn ($q) => $q->where('output_part_stock_id', $allocation['part_stock_id']))
-                            ->whereNotNull('invoice_no')
-                            ->first();
+                    if ($usesWipHandover) {
+                        $this->consumeMachineWipReceipts($workOrder, $row, $machineId, (int) $childId, $need, $result);
+                    } else {
+                        $taken = BigDecimal::zero();
+                        // Untuk WIP internal, jangan filter UOM dengan uom_rm BOM (karena di BOM
+                        // sering tertulis SHEET padahal WIP fisiknya ber-UOM PCS).
+                        // part_id WIP sudah spesifik dan unik untuk part tersebut.
+                        foreach ($this->stockService->consumeFifoByUom((int) $childId, (string) $need, null, $workOrder->id) as $allocation) {
+                            $taken = $taken->plus($allocation['take_qty']);
 
-                        WorkOrderConsumption::create([
-                            'production_result_id' => $result->id,
-                            'work_order_id' => $workOrder->id, 'work_order_item_id' => $row->id,
-                            'part_stock_id' => $allocation['part_stock_id'], 'part_id' => $childId,
-                            'qty' => $allocation['take_qty'], 'uom' => $allocation['uom'],
-                            'invoice_no' => $sourceInv?->invoice_no,
-                            'supplier_name' => $sourceInv?->supplier_name,
-                            'source_tag' => $sourceInv?->source_tag ?? ($allocation['tag'] ?? null),
-                        ]);
-                    }
-                    if ($taken->isLessThan($need)) {
-                        $wipNumber = Part::find($childId)?->part_number ?? 'WIP';
-                        $needStr = $this->formatQty($need);
-                        $availStr = $this->formatQty($taken);
-                        throw ValidationException::withMessages([
-                            'qty_good' => __('Stok :wip belum mencukupi. Butuh :need :uom (stok tersedia :avail :uom). Selesaikan dan laporkan proses sebelumnya terlebih dahulu.', [
-                                'wip' => $wipNumber,
-                                'need' => $needStr,
-                                'avail' => $availStr,
-                                'uom' => $row->uom_rm ?? 'PCS',
-                            ]),
-                        ]);
+                            // Wariskan nota & supplier asal dari konsumsi yang menghasilkan WIP ini
+                            $sourceInv = WorkOrderConsumption::query()
+                                ->whereHas('productionResult', fn ($q) => $q->where('output_part_stock_id', $allocation['part_stock_id']))
+                                ->whereNotNull('invoice_no')
+                                ->first();
+
+                            WorkOrderConsumption::create([
+                                'production_result_id' => $result->id,
+                                'work_order_id' => $workOrder->id, 'work_order_item_id' => $row->id,
+                                'part_stock_id' => $allocation['part_stock_id'], 'part_id' => $childId,
+                                'qty' => $allocation['take_qty'], 'uom' => $allocation['uom'],
+                                'invoice_no' => $sourceInv?->invoice_no,
+                                'supplier_name' => $sourceInv?->supplier_name,
+                                'source_tag' => $sourceInv?->source_tag ?? ($allocation['tag'] ?? null),
+                            ]);
+                        }
+                        if ($taken->isLessThan($need)) {
+                            $wipNumber = Part::find($childId)?->part_number ?? 'WIP';
+                            $needStr = $this->formatQty($need);
+                            $availStr = $this->formatQty($taken);
+                            throw ValidationException::withMessages([
+                                'qty_good' => __('Stok :wip belum mencukupi. Butuh :need :uom (stok tersedia :avail :uom). Selesaikan dan laporkan proses sebelumnya terlebih dahulu.', [
+                                    'wip' => $wipNumber,
+                                    'need' => $needStr,
+                                    'avail' => $availStr,
+                                    'uom' => $row->uom_rm ?? 'PCS',
+                                ]),
+                            ]);
+                        }
                     }
                 } else {
                     $receiptEntries = $machineId !== null
@@ -332,6 +361,26 @@ class ProductionResultService
                     $machine?->machine_code,
                 );
                 $result->update(['output_part_stock_id' => $output->id]);
+
+                if ($isRollover && $rolloverTarget !== null) {
+                    ProductionWipReceipt::create([
+                        'production_result_id' => $result->id,
+                        'part_stock_id' => $output->id,
+                        'work_order_id' => $workOrder->id,
+                        'part_id' => $parentPartId,
+                        'source_machine_id' => $machineId,
+                        'target_machine_id' => $rolloverTarget->id,
+                        'tag' => $tag,
+                        'qty' => (string) $goodDecimal,
+                        'qty_consumed' => '0',
+                        'uom' => $uom,
+                        'is_rollover' => true,
+                        'received_by' => $actorId,
+                        'operator_name' => $operatorName,
+                        'received_at' => $now,
+                        'notes' => 'Auto roll over',
+                    ]);
+                }
 
                 $this->postCompanionOutputs($workOrder, $rows, $result, $goodDecimal, $uom, $reportedAt, $machine, $actorId, $operatorName);
             }
@@ -484,6 +533,26 @@ class ProductionResultService
                         throw ValidationException::withMessages(['result' => __('Saldo konsumsi tidak valid. Rekonsiliasi diperlukan.')]);
                     }
                     ProductionMaterialReceipt::query()->whereKey($receipt->id)->update(['qty_consumed' => (string) $receiptConsumed->minus($consumeQty)]);
+                } elseif ($consumption->production_wip_receipt_id !== null) {
+                    $wipReceipt = ProductionWipReceipt::query()->lockForUpdate()->findOrFail($consumption->production_wip_receipt_id);
+                    $wipReceipt->assertValidBalance();
+                    $wipConsumed = BigDecimal::of($wipReceipt->getRawOriginal('qty_consumed'));
+                    if ($wipConsumed->isLessThan($consumeQty)) {
+                        throw ValidationException::withMessages(['result' => __('Saldo konsumsi WIP tidak valid. Rekonsiliasi diperlukan.')]);
+                    }
+                    ProductionWipReceipt::query()->whereKey($wipReceipt->id)->update(['qty_consumed' => (string) $wipConsumed->minus($consumeQty)]);
+
+                    if ($consumption->part_stock_id !== null) {
+                        $stock = PartStock::withTrashed()->lockForUpdate()->find($consumption->part_stock_id);
+                        if ($stock !== null) {
+                            PartStock::withTrashed()->whereKey($stock->id)->update([
+                                'qty' => (string) BigDecimal::of($stock->trashed() ? 0 : $stock->getRawOriginal('qty'))->plus($consumeQty),
+                            ]);
+                            if ($stock->trashed()) {
+                                $stock->restore();
+                            }
+                        }
+                    }
                 } else {
                     $stock = PartStock::withTrashed()->lockForUpdate()->find($consumption->part_stock_id);
                     if ($stock === null) {
@@ -505,7 +574,24 @@ class ProductionResultService
 
     private function reverseOutputStock(ProductionResult $result): void
     {
+        $wipReceipts = ProductionWipReceipt::query()
+            ->where('production_result_id', $result->id)
+            ->lockForUpdate()
+            ->get();
+
+        foreach ($wipReceipts as $wipReceipt) {
+            if (! $wipReceipt->is_rollover || BigDecimal::of($wipReceipt->getRawOriginal('qty_consumed'))->isGreaterThan(0)) {
+                throw ValidationException::withMessages([
+                    'result' => __('Output hasil ini sudah diterima atau digunakan di proses berikutnya. Batalkan proses berikutnya terlebih dahulu.'),
+                ]);
+            }
+        }
+
         if ($result->output_part_stock_id === null) {
+            foreach ($wipReceipts as $wipReceipt) {
+                $wipReceipt->delete();
+            }
+
             return;
         }
         $output = PartStock::query()->lockForUpdate()->find($result->output_part_stock_id);
@@ -515,10 +601,110 @@ class ProductionResultService
             || DeliveryScan::where('part_stock_id', $output->id)->exists()) {
             throw ValidationException::withMessages(['result' => __('Output hasil ini sudah digunakan atau dibooking. Batalkan proses berikutnya terlebih dahulu.')]);
         }
+        foreach ($wipReceipts as $wipReceipt) {
+            $wipReceipt->delete();
+        }
         $outputRemaining = BigDecimal::of($output->getRawOriginal('qty'))->minus($result->getRawOriginal('qty_good'));
         PartStock::query()->whereKey($output->id)->update(['qty' => (string) $outputRemaining]);
         if ($outputRemaining->isZero()) {
             $output->delete();
+        }
+    }
+
+    private function consumeMachineWipReceipts(
+        WorkOrder $workOrder,
+        WorkOrderItem $row,
+        ?int $machineId,
+        int $childId,
+        BigDecimal $need,
+        ProductionResult $result,
+    ): void {
+        $wipReceipts = $machineId !== null
+            ? ProductionWipReceipt::query()
+                ->where('work_order_id', $workOrder->id)
+                ->where('part_id', $childId)
+                ->where('target_machine_id', $machineId)
+                ->whereRaw('qty > qty_consumed')
+                ->orderBy('received_at')
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get()
+            : collect();
+
+        $available = BigDecimal::zero();
+        foreach ($wipReceipts as $wipReceipt) {
+            $wipReceipt->assertValidBalance();
+            $balance = BigDecimal::of($wipReceipt->getRawOriginal('qty'))
+                ->minus($wipReceipt->getRawOriginal('qty_consumed'));
+            if ($balance->isGreaterThan(0)) {
+                $available = $available->plus($balance);
+            }
+        }
+
+        if ($machineId === null || $available->isLessThan($need)) {
+            $wipNumber = Part::find($childId)?->part_number ?? 'WIP';
+            $needStr = $this->formatQty($need);
+            $availStr = $this->formatQty($available);
+            throw ValidationException::withMessages([
+                'qty_good' => __('WIP :wip belum diterima di mesin ini. Butuh :need :uom (di mesin baru ada :avail :uom). Silakan scan terima WIP terlebih dahulu di menu Terima Material.', [
+                    'wip' => $wipNumber,
+                    'need' => $needStr,
+                    'avail' => $availStr,
+                    'uom' => $row->uom_rm ?? 'PCS',
+                ]),
+            ]);
+        }
+
+        $remaining = $need;
+        foreach ($wipReceipts as $wipReceipt) {
+            if ($remaining->isZero()) {
+                break;
+            }
+            $balance = BigDecimal::of($wipReceipt->getRawOriginal('qty'))
+                ->minus($wipReceipt->getRawOriginal('qty_consumed'));
+            if ($balance->isLessThanOrEqualTo(0)) {
+                continue;
+            }
+            $take = $remaining->isLessThan($balance) ? $remaining : $balance;
+            if ($take->isZero()) {
+                continue;
+            }
+
+            $wipReceipt->increment('qty_consumed', (string) $take);
+
+            if ($wipReceipt->part_stock_id !== null) {
+                $stock = PartStock::query()->lockForUpdate()->find($wipReceipt->part_stock_id);
+                if ($stock !== null) {
+                    $newStockQty = BigDecimal::of($stock->getRawOriginal('qty'))->minus($take);
+                    if ($newStockQty->isLessThanOrEqualTo(0)) {
+                        PartStock::query()->whereKey($stock->id)->update(['qty' => '0']);
+                        $stock->delete();
+                    } else {
+                        PartStock::query()->whereKey($stock->id)->update(['qty' => (string) $newStockQty]);
+                    }
+                }
+            }
+
+            $sourceInv = WorkOrderConsumption::query()
+                ->where('production_result_id', $wipReceipt->production_result_id)
+                ->whereNotNull('invoice_no')
+                ->first();
+
+            WorkOrderConsumption::create([
+                'production_result_id' => $result->id,
+                'production_wip_receipt_id' => $wipReceipt->id,
+                'work_order_id' => $workOrder->id,
+                'work_order_item_id' => $row->id,
+                'part_stock_id' => $wipReceipt->part_stock_id,
+                'part_id' => $childId,
+                'qty' => (string) $take,
+                'uom' => $wipReceipt->uom ?: 'PCS',
+                'invoice_no' => $sourceInv?->invoice_no,
+                'supplier_name' => $sourceInv?->supplier_name,
+                'source_tag' => $sourceInv?->source_tag ?? $wipReceipt->tag,
+            ]);
+
+            $remaining = $remaining->minus($take);
         }
     }
 

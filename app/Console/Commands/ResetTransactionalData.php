@@ -62,6 +62,7 @@ class ResetTransactionalData extends Command
         'material_issues',
         // Produksi
         'production_material_receipts',
+        'production_wip_receipts',
         'production_results',
         'production_plan_machine_days',
         'production_plan_histories',

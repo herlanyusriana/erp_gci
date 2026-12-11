@@ -15,6 +15,7 @@ class ProductionResult extends Model
         'work_order_id', 'parent_result_id', 'parent_part_id', 'process_id', 'machine_id',
         'result_date', 'shift', 'qty_good', 'qty_reject', 'uom',
         'period_start', 'period_end', 'is_backfilled', 'label_status',
+        'is_rollover', 'wip_handover_required',
         'label_carried_over_qty', 'label_carry_over_source_id',
         'label_carry_over_qty_in', 'label_source_result_ids',
         'reported_by', 'operator_name', 'notes', 'created_by', 'updated_by',
@@ -29,6 +30,8 @@ class ProductionResult extends Model
         'label_carry_over_qty_in' => 'float',
         'label_source_result_ids' => 'array',
         'is_backfilled' => 'boolean',
+        'is_rollover' => 'boolean',
+        'wip_handover_required' => 'boolean',
     ];
 
     public const LABEL_PENDING = 'pending';
@@ -36,6 +39,8 @@ class ProductionResult extends Model
     public const LABEL_PRINTED = 'printed';
 
     public const LABEL_DELIVERED = 'delivered';
+
+    public const LABEL_ROLLOVER = 'rollover';
 
     public const LABEL_NONE = 'none';
 
@@ -77,5 +82,15 @@ class ProductionResult extends Model
     public function companionResults(): HasMany
     {
         return $this->hasMany(self::class, 'parent_result_id');
+    }
+
+    public function outputPartStock(): BelongsTo
+    {
+        return $this->belongsTo(PartStock::class, 'output_part_stock_id');
+    }
+
+    public function wipReceipts(): HasMany
+    {
+        return $this->hasMany(ProductionWipReceipt::class);
     }
 }

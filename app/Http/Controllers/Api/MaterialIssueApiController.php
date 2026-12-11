@@ -18,6 +18,7 @@ use App\Services\MaterialIssueFifoService;
 use App\Services\ProductionReceiptService;
 use App\Services\ProductionResultService;
 use App\Services\ProductionSessionService;
+use App\Services\ProductionWipReceiptService;
 use App\Services\ReceiveMaterialService;
 use App\Services\ReleaseContextService;
 use App\Services\WipIdentityService;
@@ -394,6 +395,7 @@ class MaterialIssueApiController extends Controller
                 'machine_code' => $machine->machine_code,
                 'machine_name' => $machine->machine_name,
                 'pending_receipts' => $this->receiptService->pendingForMachine($machine),
+                'pending_wip_receipts' => app(ProductionWipReceiptService::class)->pendingForMachine($machine),
             ],
         ]);
     }
@@ -661,6 +663,7 @@ class MaterialIssueApiController extends Controller
             'machine_id' => ['nullable', 'integer', 'exists:machines,id'],
             'notes' => ['nullable', 'string', 'max:2000'],
             'operator_name' => ['nullable', 'string', 'max:120'],
+            'is_rollover' => ['nullable', 'boolean'],
             // Opsional: form web belum mengirim key. APK wajib mengirimnya.
             'idempotency_key' => ['nullable', 'string', 'max:80'],
         ]);
@@ -728,6 +731,8 @@ class MaterialIssueApiController extends Controller
                 'parent_part_id' => (int) $result->parent_part_id,
                 'qty_good' => (float) $result->qty_good,
                 'qty_reject' => (float) $result->qty_reject,
+                'is_rollover' => (bool) $result->is_rollover,
+                'label_status' => (string) $result->label_status,
                 'operator_name' => $result->operator_name,
                 'next_step' => $nextStep ? [
                     'parent_part_id' => (int) $nextStep->parent_part_id,

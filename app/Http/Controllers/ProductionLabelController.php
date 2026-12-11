@@ -66,6 +66,7 @@ class ProductionLabelController extends Controller
             ->whereDate('result_date', '>=', $from)
             ->whereDate('result_date', '<=', $to)
             ->when($status !== '', fn ($q) => $q->where('label_status', $status))
+            ->when($status === '', fn ($q) => $q->where('label_status', '!=', ProductionResult::LABEL_ROLLOVER))
             ->when($partType !== '', fn ($q) => $q->whereHas('parentPart.partType', fn ($pt) => $pt->whereRaw('UPPER(code) = ?', [$partType])))
             ->when($search !== '', function ($q) use ($search): void {
                 $q->where(function ($sub) use ($search): void {

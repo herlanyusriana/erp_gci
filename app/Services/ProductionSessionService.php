@@ -8,7 +8,6 @@ use App\Models\MachineDowntime;
 use App\Models\ProductionPlanItem;
 use App\Models\ProductionResult;
 use App\Models\WorkOrderItem;
-use App\Support\MachineRouting;
 use App\Support\ProductionPeriods;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -48,107 +47,117 @@ final class ProductionSessionService
             ? $shift
             : $this->currentShift($nowLocal);
 
-        $partsQuery = WorkOrderItem::query()
-            ->where('machine_id', $machine->id)
-            ->whereNotNull('parent_part_id')
-            ->with([
-                'parentPart:id,part_number,part_name,model',
-                'process:id,process_name',
-                'workOrder:id,wo_no,status,qty',
-            ])
-            ->whereHas('workOrder', fn ($q) => $q->whereIn('status', ['in_progress']))
-            ->get();
+        $sessionCarbon = ProductionPeriods::sessionDate($shift, now(), $zone) ?? $nowLocal->copy()->startOfDay();
+        $sessionDate = $sessionCarbon->toDateString();
 
-        // Khusus untuk TPL DONGSHIN dan TPL KUKIL: lini tandem continuous
-        // menghasilkan output langsung pada WIP paling akhir. Step perantara
-        // (WIP1, WIP2, dst.) tidak dilaporkan terpisah, sehingga disembunyikan
-        // dari dropdown part operator.
-        if (MachineRouting::isTplPressLine($machine)) {
-            $partsQuery = $partsQuery->groupBy('work_order_id')->flatMap(function ($woItems) {
-                $childIdsOnMachine = $woItems->pluck('child_part_id')->filter()->unique()->all();
-
-                return $woItems->reject(fn ($item) => in_array($item->parent_part_id, $childIdsOnMachine, true));
-            });
-        }
-
-        $plannedReassigned = ProductionPlanItem::query()
+        // Daftar Part Hasil sinkron 100% dengan Production Plan pada tanggal sesi
+        // mesin ini, diurutkan sesuai Seq (#1, #2, ...).
+        $planItems = ProductionPlanItem::query()
             ->where('machine_id', $machine->id)
             ->where('target_d', '>', 0)
             ->whereNotNull('work_order_id')
             ->whereNotNull('wip_part_id')
-            ->whereHas('workOrder')
-            ->get(['work_order_id', 'wip_part_id']);
+            ->whereHas('plan', fn ($q) => $q->whereDate('plan_date', $sessionDate))
+            ->whereHas('workOrder', fn ($q) => $q->where('status', 'in_progress'))
+            ->with([
+                'workOrder:id,wo_no,status,qty',
+                'wipPart:id,part_number,part_name,model,uom_id',
+                'wipPart.uom:id,code',
+                'process:id,process_name',
+            ])
+            ->orderByRaw('CASE WHEN sequence_d > 0 THEN sequence_d ELSE sequence END ASC')
+            ->orderBy('id')
+            ->get();
 
-        if ($plannedReassigned->isNotEmpty()) {
-            $plannedPairSet = [];
-            $plannedWoIds = [];
-            $plannedWipIds = [];
-            foreach ($plannedReassigned as $pi) {
-                $wId = (int) $pi->work_order_id;
-                $wipId = (int) $pi->wip_part_id;
-                $plannedPairSet[$wId.'#'.$wipId] = true;
-                $plannedWoIds[$wId] = true;
-                $plannedWipIds[$wipId] = true;
-            }
+        $woIds = $planItems->pluck('work_order_id')->unique()->values()->all();
+        $wipIds = $planItems->pluck('wip_part_id')->unique()->values()->all();
 
-            $reassignedItems = WorkOrderItem::query()
-                ->whereIn('work_order_id', array_keys($plannedWoIds))
-                ->whereIn('parent_part_id', array_keys($plannedWipIds))
-                ->with([
-                    'parentPart:id,part_number,part_name,model',
-                    'process:id,process_name',
-                    'workOrder:id,wo_no,status,qty',
-                ])
-                ->whereHas('workOrder', fn ($q) => $q->whereIn('status', ['in_progress']))
+        $woItemsByPair = $planItems->isNotEmpty()
+            ? WorkOrderItem::query()
+                ->whereIn('work_order_id', $woIds)
+                ->whereIn('parent_part_id', $wipIds)
+                ->with(['process:id,process_name'])
                 ->get()
-                ->filter(fn (WorkOrderItem $item): bool => isset($plannedPairSet[$item->work_order_id.'#'.$item->parent_part_id]));
+                ->keyBy(fn (WorkOrderItem $item): string => $item->work_order_id.'#'.$item->parent_part_id)
+            : collect();
 
-            if ($reassignedItems->isNotEmpty()) {
-                $partsQuery = $partsQuery->concat($reassignedItems);
-            }
-        }
-
-        // Sisa rencana per part pada WO-nya: target = qty WO, produced = total
-        // good yang sudah dilaporkan. APK memakai ini hanya untuk memperingatkan;
-        // server tetap penentu akhir.
-        $producedByStep = $partsQuery->isNotEmpty()
+        $producedByStep = $planItems->isNotEmpty()
             ? ProductionResult::query()
-                ->whereIn('work_order_id', $partsQuery->pluck('work_order_id')->unique()->all())
-                ->whereIn('parent_part_id', $partsQuery->pluck('parent_part_id')->unique()->all())
+                ->whereIn('work_order_id', $woIds)
+                ->whereIn('parent_part_id', $wipIds)
                 ->selectRaw('work_order_id, parent_part_id, SUM(qty_good) AS produced, SUM(qty_reject) AS rejected')
                 ->groupBy('work_order_id', 'parent_part_id')
                 ->get()
                 ->keyBy(fn (ProductionResult $row): string => $row->work_order_id.'#'.$row->parent_part_id)
             : collect();
 
-        $parts = $partsQuery
-            ->unique(fn (WorkOrderItem $item): string => $item->work_order_id.'#'.$item->parent_part_id)
-            ->map(function (WorkOrderItem $item) use ($producedByStep): array {
-                $target = (float) ($item->workOrder->qty ?? 0);
-                $stepStats = $producedByStep[$item->work_order_id.'#'.$item->parent_part_id] ?? null;
+        $downstreamByPair = $planItems->isNotEmpty()
+            ? WorkOrderItem::query()
+                ->whereIn('work_order_id', $woIds)
+                ->whereIn('child_part_id', $wipIds)
+                ->with([
+                    'process:id,process_name',
+                    'machine:id,machine_code,machine_name',
+                ])
+                ->orderBy('sequence')
+                ->orderBy('id')
+                ->get()
+                ->groupBy(fn (WorkOrderItem $item): string => $item->work_order_id.'#'.$item->child_part_id)
+            : collect();
+
+        $rolloverTarget = app(ProductionPlanScheduleService::class)->rolloverTargetFor($machine);
+
+        $parts = $planItems
+            ->unique(fn (ProductionPlanItem $pi): string => $pi->work_order_id.'#'.$pi->wip_part_id)
+            ->map(function (ProductionPlanItem $pi) use ($woItemsByPair, $producedByStep, $downstreamByPair, $rolloverTarget, $sessionDate): array {
+                $pairKey = $pi->work_order_id.'#'.$pi->wip_part_id;
+                /** @var WorkOrderItem|null $woItem */
+                $woItem = $woItemsByPair->get($pairKey);
+                $target = (float) ($pi->workOrder?->qty ?? 0);
+                $stepStats = $producedByStep[$pairKey] ?? null;
                 $produced = (float) ($stepStats->produced ?? 0);
                 $rejected = (float) ($stepStats->rejected ?? 0);
+                $planSeq = $pi->sequence_d > 0 ? (int) $pi->sequence_d : ($pi->sequence > 0 ? (int) $pi->sequence : 1);
+
+                $downstreamItems = $downstreamByPair->get($pairKey, collect());
+                /** @var WorkOrderItem|null $nextItem */
+                $nextItem = $downstreamItems->first();
+                $hasNextStep = $nextItem !== null;
+                $canRollover = $hasNextStep && $rolloverTarget !== null;
 
                 return [
-                    'part_id' => (int) $item->parent_part_id,
-                    'part_number' => $item->parentPart?->part_number,
-                    'part_name' => $item->parentPart?->part_name,
-                    'model' => $item->parentPart?->model,
-                    'process' => $item->process?->process_name,
-                    'uom' => $item->parent_uom,
-                    'work_order_id' => (int) $item->work_order_id,
-                    'wo_no' => $item->workOrder?->wo_no,
+                    'part_id' => (int) $pi->wip_part_id,
+                    'part_number' => $pi->wipPart?->part_number,
+                    'part_name' => $pi->wipPart?->part_name,
+                    'model' => $pi->wipPart?->model,
+                    'process' => $pi->process?->process_name ?? $woItem?->process?->process_name,
+                    'uom' => $woItem?->parent_uom ?? $pi->wipPart?->uom?->code ?? 'PCS',
+                    'work_order_id' => (int) $pi->work_order_id,
+                    'wo_no' => $pi->workOrder?->wo_no,
+                    'plan_sequence' => $planSeq,
+                    'plan_target_qty' => round((float) $pi->target_d, 4),
+                    'plan_date' => $sessionDate,
                     'target_qty' => $target,
                     'produced_qty' => $produced,
                     'reject_qty' => $rejected,
                     'remaining_qty' => max(0.0, $target - $produced),
+                    'has_next_step' => $hasNextStep,
+                    'next_step_process' => $nextItem?->process?->process_name,
+                    'next_step_machine_id' => $canRollover
+                        ? (int) $rolloverTarget->id
+                        : ($nextItem?->machine_id !== null ? (int) $nextItem->machine_id : null),
+                    'next_step_machine_name' => $canRollover
+                        ? $rolloverTarget->machine_name
+                        : $nextItem?->machine?->machine_name,
+                    'can_rollover' => $canRollover,
+                    'rollover_target_machine_id' => $canRollover ? (int) $rolloverTarget->id : null,
+                    'rollover_target_machine_name' => $canRollover ? $rolloverTarget->machine_name : null,
+                    'requires_wip_label' => $hasNextStep,
                 ];
             })
             ->values()
             ->all();
 
-        $sessionCarbon = ProductionPeriods::sessionDate($shift, now(), $zone) ?? $nowLocal->copy()->startOfDay();
-        $sessionDate = $sessionCarbon->toDateString();
         $schedule = ProductionPeriods::scheduleFor($shift, $sessionCarbon);
         $crossesMidnight = ProductionPeriods::crossesMidnight($shift, $sessionCarbon);
         $nextDate = $sessionCarbon->copy()->addDay()->toDateString();

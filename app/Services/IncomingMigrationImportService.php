@@ -779,6 +779,8 @@ class IncomingMigrationImportService
                 'jo_po_number' => $this->strVal($d, 'jo_po_number'),
                 'invoice_no' => $this->strVal($d, 'invoice_no') ?? $arrival['invoice_no'],
                 'delivery_note_no' => $this->strVal($d, 'delivery_note_no') ?? $arrival['delivery_note_no'],
+                'aju_no' => $this->strVal($d, 'aju_no'),
+                'aju_date' => $this->parseDate($d, 'aju_date', $prefix, $errors)?->toDateString(),
                 'qc_status' => $qcStatus,
             ];
         }
@@ -930,6 +932,17 @@ class IncomingMigrationImportService
 
                     if ($latestReceiveAt === null || $receiveAt->gt($latestReceiveAt)) {
                         $latestReceiveAt = $receiveAt;
+                    }
+
+                    $arrivalAjuUpdates = [];
+                    if (! empty($rcvData['aju_no'])) {
+                        $arrivalAjuUpdates['aju_no'] = $rcvData['aju_no'];
+                    }
+                    if (! empty($rcvData['aju_date'])) {
+                        $arrivalAjuUpdates['aju_date'] = $rcvData['aju_date'];
+                    }
+                    if ($arrivalAjuUpdates !== []) {
+                        $arrival->update($arrivalAjuUpdates);
                     }
 
                     $receive = IncomingReceive::create([

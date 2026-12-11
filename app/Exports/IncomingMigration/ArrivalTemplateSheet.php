@@ -24,8 +24,6 @@ class ArrivalTemplateSheet extends AbstractMigrationTemplateSheet
             ['key' => 'bill_of_lading', 'required' => false, 'width' => 20, 'format' => 'text', 'comment' => 'Nomor B/L (khusus import).'],
             ['key' => 'pen_no', 'required' => false, 'width' => 18, 'format' => 'text', 'comment' => 'Nomor PEN / PIB.'],
             ['key' => 'pen_date', 'required' => false, 'width' => 14, 'format' => 'date', 'comment' => 'Tanggal PEN / PIB (YYYY-MM-DD).'],
-            ['key' => 'aju_no', 'required' => false, 'width' => 20, 'format' => 'text', 'comment' => 'Nomor AJU bea cukai.'],
-            ['key' => 'aju_date', 'required' => false, 'width' => 14, 'format' => 'date', 'comment' => 'Tanggal AJU (YYYY-MM-DD).'],
             ['key' => 'trucking_code', 'required' => false, 'width' => 18, 'format' => 'text', 'comment' => 'Kode perusahaan trucking aktif sesuai 4_Referensi_Master.'],
             ['key' => 'containers', 'required' => false, 'width' => 30, 'format' => 'text', 'comment' => 'Daftar container (khusus import), pisahkan dengan ";" atau ",". Format: NO_CONT atau NO_CONT|SEAL|SIZE. Contoh: MSCU1234567|SL01|40HC; MSCU7654321||20FT'],
             ['key' => 'price_term', 'required' => false, 'width' => 14, 'format' => 'text', 'comment' => 'Incoterms (CIF, FOB, EXW, CNF, dll).'],

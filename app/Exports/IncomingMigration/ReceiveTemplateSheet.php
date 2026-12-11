@@ -29,6 +29,8 @@ class ReceiveTemplateSheet extends AbstractMigrationTemplateSheet
             ['key' => 'jo_po_number', 'required' => false, 'width' => 20, 'format' => 'text', 'comment' => 'Referensi JO / PO internal tambahan (opsional).'],
             ['key' => 'invoice_no', 'required' => false, 'width' => 20, 'format' => 'text', 'comment' => 'Kosong = otomatis ikut invoice_no header arrival.'],
             ['key' => 'delivery_note_no', 'required' => false, 'width' => 20, 'format' => 'text', 'comment' => 'Kosong = otomatis ikut delivery_note_no header arrival.'],
+            ['key' => 'aju_no', 'required' => false, 'width' => 20, 'format' => 'text', 'comment' => 'Nomor AJU bea cukai (tersimpan ke dokumen arrival terkait).'],
+            ['key' => 'aju_date', 'required' => false, 'width' => 14, 'format' => 'date', 'comment' => 'Tanggal AJU (YYYY-MM-DD).'],
             ['key' => 'qc_status', 'required' => false, 'width' => 12, 'format' => 'text', 'comment' => 'pass atau reject. Kosong = pass (langsung menambah stok FIFO jika qty > 0).'],
         ];
     }

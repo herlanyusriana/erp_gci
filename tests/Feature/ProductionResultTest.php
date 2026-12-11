@@ -9,6 +9,7 @@ use App\Models\Part;
 use App\Models\PartStock;
 use App\Models\ProductionMaterialReceipt;
 use App\Models\ProductionResult;
+use App\Models\ProductionWipReceipt;
 use App\Models\User;
 use App\Models\WorkOrder;
 use App\Models\WorkOrderConsumption;
@@ -202,6 +203,28 @@ class ProductionResultTest extends TestCase
                 'parent_part_id' => $row['parent_part_id'],
                 'qty_good' => 10,
             ])->assertSessionHasNoErrors();
+
+            // Terima WIP di mesin proses berikutnya sebelum melapor step lanjutan.
+            $latestResult = ProductionResult::where('work_order_id', $wo->id)
+                ->where('parent_part_id', $row['parent_part_id'])
+                ->latest('id')
+                ->first();
+            $nextItem = $wo->items()->where('child_part_id', $row['parent_part_id'])->first();
+            if ($latestResult !== null && $nextItem !== null && $nextItem->machine_id !== null) {
+                ProductionWipReceipt::create([
+                    'production_result_id' => $latestResult->id,
+                    'part_stock_id' => $latestResult->output_part_stock_id,
+                    'work_order_id' => $wo->id,
+                    'part_id' => $row['parent_part_id'],
+                    'source_machine_id' => $latestResult->machine_id,
+                    'target_machine_id' => $nextItem->machine_id,
+                    'qty' => 10,
+                    'qty_consumed' => 0,
+                    'uom' => $latestResult->uom ?: 'PCS',
+                    'is_rollover' => false,
+                    'received_at' => now(),
+                ]);
+            }
         }
 
         $fgStock = PartStock::where('part_id', $wo->part_id)->where('qty', '>', 0)->sum('qty');
@@ -372,7 +395,25 @@ class ProductionResultTest extends TestCase
         $step2Item = $wo->items()->where('parent_part_id', $wip2)->where('child_part_id', $wip1)->firstOrFail();
         $step2Item->update(['uom_rm' => 'SHEET']);
 
-        // Lapor step 2: harus sukses mengonsumsi WIP1 (PCS) tanpa melempar error 'Stok WIP tidak mencukupi'
+        $wip1Result = ProductionResult::where('work_order_id', $wo->id)
+            ->where('parent_part_id', $wip1)
+            ->latest('id')
+            ->firstOrFail();
+        ProductionWipReceipt::create([
+            'production_result_id' => $wip1Result->id,
+            'part_stock_id' => $wip1Result->output_part_stock_id,
+            'work_order_id' => $wo->id,
+            'part_id' => $wip1,
+            'source_machine_id' => $wip1Result->machine_id,
+            'target_machine_id' => $step2Item->machine_id,
+            'qty' => 10,
+            'qty_consumed' => 0,
+            'uom' => 'PCS',
+            'is_rollover' => false,
+            'received_at' => now(),
+        ]);
+
+        // Lapor step 2: harus sukses mengonsumsi WIP1 (PCS) tanpa melempar error UOM mismatch
         $this->post(route('production-results.store', $wo), [
             'parent_part_id' => $wip2,
             'qty_good' => 10,
@@ -553,6 +594,6 @@ class ProductionResultTest extends TestCase
 
         $response->assertSessionHasErrors('qty_good');
         $error = session('errors')->first('qty_good');
-        $this->assertStringContainsString('(stok tersedia 0 ', $error);
+        $this->assertStringContainsString('(di mesin baru ada 0 ', $error);
     }
 }

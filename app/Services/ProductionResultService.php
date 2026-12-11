@@ -238,52 +238,7 @@ class ProductionResultService
                         }
                     }
 
-                    $usesWipHandover = ProductionResult::query()
-                        ->where('work_order_id', $workOrder->id)
-                        ->where('parent_part_id', $childId)
-                        ->where('wip_handover_required', true)
-                        ->exists();
-
-                    if ($usesWipHandover) {
-                        $this->consumeMachineWipReceipts($workOrder, $row, $machineId, (int) $childId, $need, $result);
-                    } else {
-                        $taken = BigDecimal::zero();
-                        // Untuk WIP internal, jangan filter UOM dengan uom_rm BOM (karena di BOM
-                        // sering tertulis SHEET padahal WIP fisiknya ber-UOM PCS).
-                        // part_id WIP sudah spesifik dan unik untuk part tersebut.
-                        foreach ($this->stockService->consumeFifoByUom((int) $childId, (string) $need, null, $workOrder->id) as $allocation) {
-                            $taken = $taken->plus($allocation['take_qty']);
-
-                            // Wariskan nota & supplier asal dari konsumsi yang menghasilkan WIP ini
-                            $sourceInv = WorkOrderConsumption::query()
-                                ->whereHas('productionResult', fn ($q) => $q->where('output_part_stock_id', $allocation['part_stock_id']))
-                                ->whereNotNull('invoice_no')
-                                ->first();
-
-                            WorkOrderConsumption::create([
-                                'production_result_id' => $result->id,
-                                'work_order_id' => $workOrder->id, 'work_order_item_id' => $row->id,
-                                'part_stock_id' => $allocation['part_stock_id'], 'part_id' => $childId,
-                                'qty' => $allocation['take_qty'], 'uom' => $allocation['uom'],
-                                'invoice_no' => $sourceInv?->invoice_no,
-                                'supplier_name' => $sourceInv?->supplier_name,
-                                'source_tag' => $sourceInv?->source_tag ?? ($allocation['tag'] ?? null),
-                            ]);
-                        }
-                        if ($taken->isLessThan($need)) {
-                            $wipNumber = Part::find($childId)?->part_number ?? 'WIP';
-                            $needStr = $this->formatQty($need);
-                            $availStr = $this->formatQty($taken);
-                            throw ValidationException::withMessages([
-                                'qty_good' => __('Stok :wip belum mencukupi. Butuh :need :uom (stok tersedia :avail :uom). Selesaikan dan laporkan proses sebelumnya terlebih dahulu.', [
-                                    'wip' => $wipNumber,
-                                    'need' => $needStr,
-                                    'avail' => $availStr,
-                                    'uom' => $row->uom_rm ?? 'PCS',
-                                ]),
-                            ]);
-                        }
-                    }
+                    $this->consumeMachineWipReceipts($workOrder, $row, $machineId, (int) $childId, $need, $result);
                 } else {
                     $receiptEntries = $machineId !== null
                         ? $this->consumableMachineReceipts($workOrder, $row, (int) $machineId, UomCatalog::normalize((string) $row->uom_rm))

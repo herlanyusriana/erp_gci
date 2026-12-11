@@ -232,7 +232,7 @@
                     </div>
 
                     <div class="right-col">
-                        <div class="qr-cell">{!! $qr !!}</div>
+                        <div class="qr-cell">{!! $sheet['qr'] ?? $qr !!}</div>
                         <div class="qty-header">
                             QUANTITY ({{ $uom ?: 'EA' }} - {{ strtoupper($sheet['packing_type']) }})
                         </div>

@@ -342,3 +342,50 @@ test('non-rollover WIP hard-blocks next machine until printed QR is scanned and 
         Carbon::setTestNow();
     }
 });
+
+test('scanning split packing WIP label QR (250 of 537) resolves exact label qty 250 instead of 537', function () {
+    Carbon::setTestNow(Carbon::create(2026, 12, 10, 9, 0, 0, 'Asia/Jakarta'));
+    try {
+        $ctx = wipReceiptSeed();
+        $ctx['wo']->update(['qty' => 600]);
+        $ctx['step1']->update(['qty_required' => 600]);
+        $ctx['step2']->update(['qty_required' => 600]);
+        ProductionMaterialReceipt::where('work_order_id', $ctx['wo']->id)->update(['qty' => 600]);
+
+        $res1 = $this->postJson("/api/work-orders/{$ctx['wo']->id}/results", [
+            'parent_part_id' => $ctx['wip']->id,
+            'machine_id' => $ctx['pressMachine']->id,
+            'qty_good' => 537,
+            'qty_reject' => 0,
+            'shift' => '1',
+            'period_start' => '07:30',
+            'period_end' => '08:30',
+            'is_rollover' => false,
+        ])->assertOk();
+
+        $resultId = (int) $res1->json('data.id');
+        ProductionResult::whereKey($resultId)->update(['label_status' => ProductionResult::LABEL_PRINTED]);
+
+        $box1Qr = json_encode([
+            'type' => 'wip',
+            'wo_id' => $ctx['wo']->id,
+            'part_id' => $ctx['wip']->id,
+            'result_id' => $resultId,
+            'kind' => 'good',
+            'qty' => 250,
+            'label_no' => 1,
+            'total_labels' => 2,
+        ]);
+
+        $resolved = $this->postJson('/api/receipts/wip-resolve', [
+            'qr_payload' => $box1Qr,
+            'machine_id' => $ctx['assyMachine']->id,
+        ])->assertOk();
+
+        expect((float) $resolved->json('data.qty_remaining'))->toBe(250.0);
+        expect((float) $resolved->json('data.qty_total'))->toBe(250.0);
+        expect((float) $resolved->json('data.result_qty_remaining'))->toBe(537.0);
+    } finally {
+        Carbon::setTestNow();
+    }
+});

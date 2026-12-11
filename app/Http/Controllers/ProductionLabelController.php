@@ -882,6 +882,17 @@ class ProductionLabelController extends Controller
             $qrPayload['result_ids'] = $provenanceIds;
         }
 
+        $labelSheets = array_map(function (array $sheet) use ($qrPayload): array {
+            $sheetPayload = $qrPayload + [
+                'qty' => round((float) ($sheet['qty'] ?? 0), 4),
+                'label_no' => (int) ($sheet['label_number'] ?? 1),
+                'total_labels' => (int) ($sheet['total_labels'] ?? 1),
+            ];
+            $sheet['qr'] = QrSvg::make((string) json_encode($sheetPayload), 340, 0);
+
+            return $sheet;
+        }, $labelSheets);
+
         $view = $isFinishedGood ? 'production.labels.fg' : 'production.labels.wip';
 
         return view($view, [

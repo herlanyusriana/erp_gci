@@ -123,7 +123,7 @@
                     </div>
 
                     <div class="side">
-                        <div class="qr-box">{!! $qr !!}</div>
+                        <div class="qr-box">{!! $sheet['qr'] ?? $qr !!}</div>
                         <div class="qty-head">QUANTITY ({{ $uom ?: 'EA' }} - {{ strtoupper($sheet['packing_type']) }})</div>
                         <div class="qty-val">
                             {{ rtrim(rtrim(number_format($sheet['qty'], 4, '.', ','), '0'), '.') }}

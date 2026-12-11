@@ -138,6 +138,9 @@ class ProductionWipReceiptService
         }
 
         $resultIds = [];
+        $labelQty = null;
+        $labelNo = null;
+        $totalLabels = null;
         $decoded = json_decode($raw, true);
         if (is_array($decoded)) {
             $type = strtolower((string) ($decoded['type'] ?? ''));
@@ -154,6 +157,16 @@ class ProductionWipReceiptService
                 throw ValidationException::withMessages([
                     'qr_payload' => __('Label WIP NG tidak dapat diterima untuk proses produksi.'),
                 ]);
+            }
+
+            if (isset($decoded['qty']) && is_numeric($decoded['qty']) && (float) $decoded['qty'] > 0) {
+                $labelQty = (float) $decoded['qty'];
+            }
+            if (isset($decoded['label_no']) && is_numeric($decoded['label_no'])) {
+                $labelNo = (int) $decoded['label_no'];
+            }
+            if (isset($decoded['total_labels']) && is_numeric($decoded['total_labels'])) {
+                $totalLabels = (int) $decoded['total_labels'];
             }
 
             if (! empty($decoded['result_ids']) && is_array($decoded['result_ids'])) {
@@ -205,13 +218,21 @@ class ProductionWipReceiptService
 
         $qtyTotal = (float) $results->sum('qty_good');
         $qtyReceived = (float) $results->sum(fn (ProductionResult $r): float => (float) ($r->received_qty ?? 0));
-        $qtyRemaining = max(0.0, $qtyTotal - $qtyReceived);
+        $resultRemaining = max(0.0, $qtyTotal - $qtyReceived);
 
-        if ($qtyRemaining <= 0.0001) {
+        if ($resultRemaining <= 0.0001) {
             throw ValidationException::withMessages([
                 'qr_payload' => __('Seluruh qty pada label WIP ini sudah diterima sebelumnya.'),
             ]);
         }
+
+        // Jika label dicetak per packing (mis. 250 PCS/BOX dari total 537 PCS),
+        // default qty yang diterima mengikuti qty pada label QR yang dipindai,
+        // dibatasi sisa hasil produksi yang belum diterima.
+        $effectiveRemaining = $labelQty !== null
+            ? min($labelQty, $resultRemaining)
+            : $resultRemaining;
+        $effectiveTotal = $labelQty ?? $qtyTotal;
 
         return [
             'result_ids' => $results->pluck('id')->map(fn ($id): int => (int) $id)->values()->all(),
@@ -223,9 +244,14 @@ class ProductionWipReceiptService
             'source_machine_name' => $anchor->machine?->machine_name,
             'source_process' => $anchor->process?->process_name,
             'tag' => $anchor->outputPartStock?->tag,
-            'qty_total' => round($qtyTotal, 4),
+            'qty_total' => round($effectiveTotal, 4),
             'qty_received' => round($qtyReceived, 4),
-            'qty_remaining' => round($qtyRemaining, 4),
+            'qty_remaining' => round($effectiveRemaining, 4),
+            'result_qty_total' => round($qtyTotal, 4),
+            'result_qty_remaining' => round($resultRemaining, 4),
+            'label_qty' => $labelQty !== null ? round($labelQty, 4) : null,
+            'label_no' => $labelNo,
+            'total_labels' => $totalLabels,
             'uom' => $anchor->uom ?: 'PCS',
             'label_status' => (string) $anchor->label_status,
             'result_date' => $anchor->result_date?->toDateString(),

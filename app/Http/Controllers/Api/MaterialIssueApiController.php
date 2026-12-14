@@ -127,7 +127,7 @@ class MaterialIssueApiController extends Controller
                 $machineSurplusItems = [];
 
                 if (! $materialComplete) {
-                    $ctxItems = $this->releaseContextService->forWorkOrder($wo);
+                    $ctxItems = $this->releaseContextService->items($wo);
                     $ms = $this->releaseContextService->machineStockSummary($wo, $ctxItems);
                     $machineSurplusQty = $ms['machine_surplus_qty'];
                     $canReleaseWithMachineStock = $ms['can_release_with_machine_stock'];

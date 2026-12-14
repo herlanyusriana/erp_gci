@@ -53,6 +53,7 @@ class Machine extends Model
     public const ROLLOVER_TARGET_NAMES = [
         'TPL KUKIL' => ['ASSY. TPL KUKIL 1', 'ASSY TPL KUKIL 1', 'ASSY. TPL COMP BASE 1'],
         'AUTO CAULKING' => ['ASSY. TPL KUKIL 2', 'ASSY TPL KUKIL 2', 'ASSY. TPL COMP BASE 2'],
+        'TPL DONGSHIN' => ['ASSY. TPL DONGSHIN', 'ASSY TPL DONGSHIN'],
         'SPOT WELDING 4 - 40 KVA' => ['SPOT WELDING 3 - 40 KVA'],
         'SPOT WELDING 3 - 40 KVA' => ['ASSEMBLING RF'],
         'SPOT WELDING 2 - 40 KVA' => ['SPOT WELDING 1 - 40 KVA'],

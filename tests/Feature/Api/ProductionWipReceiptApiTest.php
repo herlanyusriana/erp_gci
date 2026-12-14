@@ -389,3 +389,46 @@ test('scanning split packing WIP label QR (250 of 537) resolves exact label qty 
         Carbon::setTestNow();
     }
 });
+
+test('rollover is disabled and rejected when WO next step runs on a different machine than rollover target', function () {
+    Carbon::setTestNow(Carbon::create(2026, 12, 10, 9, 0, 0, 'Asia/Jakarta'));
+    try {
+        $ctx = wipReceiptSeed();
+        // Ubah mesin proses berikutnya menjadi unrelated machine (bukan ASSY. TPL KUKIL 1)
+        $ctx['step2']->update(['machine_id' => $ctx['otherMachine']->id]);
+
+        $plan = ProductionPlan::create([
+            'plan_date' => '2026-12-10',
+            'created_by' => $ctx['user']->id,
+        ]);
+        ProductionPlanItem::create([
+            'production_plan_id' => $plan->id,
+            'work_order_id' => $ctx['wo']->id,
+            'machine_id' => $ctx['pressMachine']->id,
+            'process_id' => $ctx['pressProc']->id,
+            'wip_part_id' => $ctx['wip']->id,
+            'sequence' => 1,
+            'sequence_d' => 1,
+            'target_d' => 200,
+        ]);
+
+        $sessionRes = $this->getJson("/api/machines/{$ctx['pressMachine']->id}/production-session?shift=1")
+            ->assertOk();
+        expect($sessionRes->json('data.parts.0.can_rollover'))->toBeFalse();
+
+        // Paksa kirim is_rollover = true -> harus ditolak 422
+        $this->postJson("/api/work-orders/{$ctx['wo']->id}/results", [
+            'parent_part_id' => $ctx['wip']->id,
+            'machine_id' => $ctx['pressMachine']->id,
+            'qty_good' => 50,
+            'qty_reject' => 0,
+            'shift' => '1',
+            'period_start' => '07:30',
+            'period_end' => '08:30',
+            'is_rollover' => true,
+        ])->assertStatus(422)
+            ->assertJsonValidationErrors(['is_rollover']);
+    } finally {
+        Carbon::setTestNow();
+    }
+});

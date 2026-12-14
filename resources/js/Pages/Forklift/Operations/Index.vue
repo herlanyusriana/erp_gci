@@ -15,6 +15,7 @@ import {
     Tooltip,
     type ChartData,
     type ChartOptions,
+    type Plugin,
 } from 'chart.js';
 import { Bar, Doughnut, Line } from 'vue-chartjs';
 import BackButton from '@/Components/BackButton.vue';
@@ -262,6 +263,131 @@ const fleetDonutOptions = computed<ChartOptions<'doughnut'>>(() => ({
     },
 }));
 
+const trendSummary7d = computed(() => {
+    const totalHours = props.charts.trend_7d.reduce((sum, d) => sum + Number(d.operating_hours || 0), 0);
+    const totalSessions = props.charts.trend_7d.reduce((sum, d) => sum + Number(d.sessions || 0), 0);
+    return {
+        hours: Number(totalHours.toFixed(1)),
+        sessions: totalSessions,
+    };
+});
+
+function formatCompactNumber(val: number): string {
+    if (Number.isInteger(val)) return String(val);
+    return Number(val.toFixed(1)).toString();
+}
+
+function drawPillLabel(
+    ctx: CanvasRenderingContext2D,
+    text: string,
+    x: number,
+    y: number,
+    color: string,
+    bgColor: string,
+    fontSize: number,
+    align: CanvasTextAlign = 'center',
+) {
+    ctx.save();
+    ctx.font = `700 ${fontSize}px Inter, system-ui, -apple-system, sans-serif`;
+    ctx.textAlign = align;
+    ctx.textBaseline = 'middle';
+    const metrics = ctx.measureText(text);
+    const padX = 5;
+    const padY = 2;
+    const boxW = metrics.width + padX * 2;
+    const boxH = fontSize + padY * 2 + 2;
+    const boxX = align === 'left' ? x - padX : x - boxW / 2;
+    const boxY = y - boxH / 2;
+
+    ctx.fillStyle = bgColor;
+    ctx.beginPath();
+    ctx.roundRect(boxX, boxY, boxW, boxH, 4);
+    ctx.fill();
+
+    ctx.fillStyle = color;
+    ctx.fillText(text, x, y + 0.5);
+    ctx.restore();
+}
+
+const trendDataLabelsPlugin = computed<Plugin<'line'>>(() => ({
+    id: 'trendDataLabels',
+    afterDatasetsDraw(chart) {
+        const { ctx, chartArea } = chart;
+        const hoursMeta = chart.getDatasetMeta(0);
+        const sessionsMeta = chart.getDatasetMeta(1);
+        if (!hoursMeta || !sessionsMeta) return;
+
+        const hoursUnit = t('forklift.operatingHoursUnit');
+        const sessionsUnit = t('forklift.sessionsUnit');
+        const fontSize = isTvMode.value ? 12 : 11;
+        const rows = props.charts.trend_7d;
+
+        rows.forEach((row, idx) => {
+            const hPt = hoursMeta.data[idx];
+            const sPt = sessionsMeta.data[idx];
+            if (!hPt || !sPt) return;
+
+            const hours = Number(row.operating_hours || 0);
+            const sessions = Number(row.sessions || 0);
+
+            // Jika hari itu benar-benar kosong (0 jam & 0 sesi), tampilkan satu angka '0' halus
+            if (hours <= 0 && sessions <= 0) {
+                const y = Math.min(hPt.y - 11, chartArea.bottom - 10);
+                drawPillLabel(ctx, '0', hPt.x, y, '#94A3B8', 'rgba(255,255,255,0.85)', fontSize - 1);
+                return;
+            }
+
+            const hoursText = `${formatCompactNumber(hours)} ${hoursUnit}`;
+            const sessionsText = `${sessions} ${sessionsUnit}`;
+
+            // Tentukan posisi atas/bawah agar kedua label tidak pernah bertabrakan
+            const hoursOnTop = hPt.y <= sPt.y;
+            let hY = hoursOnTop ? hPt.y - 16 : hPt.y + 16;
+            let sY = hoursOnTop ? sPt.y + 16 : sPt.y - 16;
+
+            if (hours > 0 && sessions > 0 && Math.abs(hY - sY) < fontSize + 8) {
+                if (hoursOnTop) {
+                    hY = Math.min(hPt.y, sPt.y) - 18;
+                    sY = Math.max(hPt.y, sPt.y) + 16;
+                } else {
+                    sY = Math.min(hPt.y, sPt.y) - 18;
+                    hY = Math.max(hPt.y, sPt.y) + 16;
+                }
+            }
+
+            hY = Math.max(chartArea.top + 10, Math.min(chartArea.bottom - 10, hY));
+            sY = Math.max(chartArea.top + 10, Math.min(chartArea.bottom - 10, sY));
+
+            if (hours > 0) {
+                drawPillLabel(ctx, hoursText, hPt.x, hY, '#24106C', 'rgba(245,243,255,0.92)', fontSize);
+            }
+            if (sessions > 0) {
+                drawPillLabel(ctx, sessionsText, sPt.x, sY, '#0369A1', 'rgba(240,249,255,0.92)', fontSize);
+            }
+        });
+    },
+}));
+
+const topUnitsDataLabelsPlugin = computed<Plugin<'bar'>>(() => ({
+    id: 'topUnitsDataLabels',
+    afterDatasetsDraw(chart) {
+        const { ctx } = chart;
+        const meta = chart.getDatasetMeta(0);
+        if (!meta) return;
+
+        const hoursUnit = t('forklift.operatingHoursUnit');
+        const sessionsUnit = t('forklift.sessionsUnit');
+        const fontSize = isTvMode.value ? 12 : 11;
+
+        props.charts.top_units_7d.forEach((u, idx) => {
+            const bar = meta.data[idx];
+            if (!bar) return;
+            const label = `${formatCompactNumber(Number(u.hours || 0))} ${hoursUnit} (${u.sessions} ${sessionsUnit})`;
+            drawPillLabel(ctx, label, bar.x + 8, bar.y, '#17202A', 'rgba(255,255,255,0.85)', fontSize, 'left');
+        });
+    },
+}));
+
 const usageTrendData = computed<ChartData<'line'>>(() => ({
     labels: props.charts.trend_7d.map((d) => d.label),
     datasets: [
@@ -280,7 +406,7 @@ const usageTrendData = computed<ChartData<'line'>>(() => ({
             pointBorderWidth: 2,
         },
         {
-            label: t('forklift.sessionsUnit'),
+            label: t('forklift.chartSessions'),
             data: props.charts.trend_7d.map((d) => d.sessions),
             borderColor: '#0369A1',
             backgroundColor: 'transparent',
@@ -300,6 +426,9 @@ const usageTrendData = computed<ChartData<'line'>>(() => ({
 const usageTrendOptions = computed<ChartOptions<'line'>>(() => ({
     responsive: true,
     maintainAspectRatio: false,
+    layout: {
+        padding: { top: 24, right: 20, left: 8, bottom: 4 },
+    },
     animation: { duration: 750, easing: 'easeOutQuart' },
     interaction: { mode: 'index', intersect: false },
     plugins: {
@@ -312,7 +441,7 @@ const usageTrendOptions = computed<ChartOptions<'line'>>(() => ({
                 afterBody: (items) => {
                     const idx = items[0]?.dataIndex ?? 0;
                     const row = props.charts.trend_7d[idx];
-                    return row ? `${t('forklift.sessionsUnit')}: ${row.sessions}` : '';
+                    return row ? `${t('forklift.chartSessions')}: ${row.sessions} ${t('forklift.sessionsUnit')}` : '';
                 },
             },
         },
@@ -320,10 +449,11 @@ const usageTrendOptions = computed<ChartOptions<'line'>>(() => ({
     scales: {
         x: {
             grid: { display: false },
-            ticks: { color: '#64748B', font: { size: 11 } },
+            ticks: { color: '#64748B', font: { size: isTvMode.value ? 12 : 11, weight: 600 } },
         },
         y: {
             beginAtZero: true,
+            grace: '18%',
             grid: { color: '#D9E2EC' },
             border: { display: false },
             ticks: { color: '#64748B', font: { size: 11 } },
@@ -350,6 +480,9 @@ const topUnitsOptions = computed<ChartOptions<'bar'>>(() => ({
     indexAxis: 'y',
     responsive: true,
     maintainAspectRatio: false,
+    layout: {
+        padding: { right: 125 },
+    },
     animation: { duration: 750, easing: 'easeOutQuart' },
     plugins: {
         legend: { display: false },
@@ -368,6 +501,7 @@ const topUnitsOptions = computed<ChartOptions<'bar'>>(() => ({
     scales: {
         x: {
             beginAtZero: true,
+            grace: '10%',
             grid: { color: '#D9E2EC' },
             border: { display: false },
             ticks: { color: '#64748B', font: { size: 10 } },
@@ -561,7 +695,15 @@ function formatDateTime(iso: string | null | undefined): string {
             <div :class="isTvMode ? 'min-h-0 flex-1 gap-4' : 'gap-4'" class="grid grid-cols-1 lg:grid-cols-12">
                 <div class="flex min-h-0 flex-col rounded-xl border border-borderline bg-surface p-5 shadow-sm lg:col-span-7">
                     <div class="flex flex-none flex-wrap items-center justify-between gap-2">
-                        <h2 class="text-sm font-bold uppercase tracking-wider text-ink-primary">{{ t('forklift.chartUsageTrendTitle') }}</h2>
+                        <div>
+                            <h2 class="text-sm font-bold uppercase tracking-wider text-ink-primary">{{ t('forklift.chartUsageTrendTitle') }}</h2>
+                            <p class="mt-0.5 text-xs text-ink-secondary">
+                                {{ t('forklift.trendTotal7d') }}:
+                                <strong class="tabular-nums text-primary">{{ trendSummary7d.hours }} {{ t('forklift.operatingHoursUnit') }}</strong>
+                                ·
+                                <strong class="tabular-nums text-info">{{ trendSummary7d.sessions }} {{ t('forklift.sessionsUnit') }}</strong>
+                            </p>
+                        </div>
                         <div class="flex items-center gap-4 text-xs text-ink-secondary">
                             <span class="inline-flex items-center gap-1.5">
                                 <span class="h-0.5 w-4 rounded bg-primary" />
@@ -569,12 +711,12 @@ function formatDateTime(iso: string | null | undefined): string {
                             </span>
                             <span class="inline-flex items-center gap-1.5">
                                 <span class="h-0.5 w-4 border-t-2 border-dashed border-info" />
-                                {{ t('forklift.sessionsUnit') }}
+                                {{ t('forklift.chartSessions') }}
                             </span>
                         </div>
                     </div>
-                    <div :class="isTvMode ? 'mt-3 min-h-0 flex-1' : 'mt-4 h-56'" class="relative w-full">
-                        <Line :data="usageTrendData" :options="usageTrendOptions" />
+                    <div :class="isTvMode ? 'mt-3 min-h-0 flex-1' : 'mt-4 h-64'" class="relative w-full">
+                        <Line :data="usageTrendData" :options="usageTrendOptions" :plugins="[trendDataLabelsPlugin]" />
                     </div>
                 </div>
 
@@ -618,7 +760,7 @@ function formatDateTime(iso: string | null | undefined): string {
                         {{ t('forklift.noUsageData7d') }}
                     </div>
                     <div v-else :class="isTvMode ? 'mt-3 min-h-0 flex-1' : 'mt-4 h-48'" class="relative w-full">
-                        <Bar :data="topUnitsData" :options="topUnitsOptions" />
+                        <Bar :data="topUnitsData" :options="topUnitsOptions" :plugins="[topUnitsDataLabelsPlugin]" />
                     </div>
                 </div>
             </div>

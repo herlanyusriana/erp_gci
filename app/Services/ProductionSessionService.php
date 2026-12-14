@@ -107,9 +107,28 @@ final class ProductionSessionService
 
         $rolloverTarget = app(ProductionPlanScheduleService::class)->rolloverTargetFor($machine);
 
+        $rolloverPlanMatches = [];
+        if ($rolloverTarget !== null && $woIds !== []) {
+            $targetPlanItems = ProductionPlanItem::query()
+                ->where('machine_id', $rolloverTarget->id)
+                ->where('target_d', '>', 0)
+                ->whereIn('work_order_id', $woIds)
+                ->get(['work_order_id', 'origin_machine_id', 'wip_part_id']);
+
+            foreach ($targetPlanItems as $tpi) {
+                $wId = (int) $tpi->work_order_id;
+                if ($tpi->origin_machine_id !== null) {
+                    $rolloverPlanMatches['origin|'.$wId.'|'.((int) $tpi->origin_machine_id)] = true;
+                }
+                if ($tpi->wip_part_id !== null) {
+                    $rolloverPlanMatches['wip|'.$wId.'|'.((int) $tpi->wip_part_id)] = true;
+                }
+            }
+        }
+
         $parts = $planItems
             ->unique(fn (ProductionPlanItem $pi): string => $pi->work_order_id.'#'.$pi->wip_part_id)
-            ->map(function (ProductionPlanItem $pi) use ($woItemsByPair, $producedByStep, $downstreamByPair, $rolloverTarget, $sessionDate): array {
+            ->map(function (ProductionPlanItem $pi) use ($woItemsByPair, $producedByStep, $downstreamByPair, $rolloverTarget, $rolloverPlanMatches, $sessionDate): array {
                 $pairKey = $pi->work_order_id.'#'.$pi->wip_part_id;
                 /** @var WorkOrderItem|null $woItem */
                 $woItem = $woItemsByPair->get($pairKey);
@@ -123,7 +142,17 @@ final class ProductionSessionService
                 /** @var WorkOrderItem|null $nextItem */
                 $nextItem = $downstreamItems->first();
                 $hasNextStep = $nextItem !== null;
-                $canRollover = $hasNextStep && $rolloverTarget !== null;
+                $canRollover = $hasNextStep
+                    && $rolloverTarget !== null
+                    && $downstreamItems->contains(function (WorkOrderItem $item) use ($rolloverTarget, $rolloverPlanMatches): bool {
+                        if ($item->machine_id === null || (int) $item->machine_id === (int) $rolloverTarget->id) {
+                            return true;
+                        }
+                        $wId = (int) $item->work_order_id;
+
+                        return isset($rolloverPlanMatches['origin|'.$wId.'|'.((int) $item->machine_id)])
+                            || ($item->parent_part_id !== null && isset($rolloverPlanMatches['wip|'.$wId.'|'.((int) $item->parent_part_id)]));
+                    });
 
                 return [
                     'part_id' => (int) $pi->wip_part_id,

@@ -9,6 +9,7 @@ use App\Models\Machine;
 use App\Models\Part;
 use App\Models\PartStock;
 use App\Models\ProductionMaterialReceipt;
+use App\Models\ProductionPlanItem;
 use App\Models\ProductionResult;
 use App\Models\ProductionWipReceipt;
 use App\Models\WorkOrder;
@@ -146,17 +147,27 @@ class ProductionResultService
                 ? trim((string) $data['operator_name'])
                 : null;
 
-            $hasDownstreamStep = $workOrder->items()
+            $downstreamItems = $workOrder->items()
                 ->where('child_part_id', $parentPartId)
-                ->exists();
+                ->get(['work_order_id', 'parent_part_id', 'machine_id']);
+            $hasDownstreamStep = $downstreamItems->isNotEmpty();
             $requestedRollover = (bool) ($data['is_rollover'] ?? false);
             $rolloverTarget = ($requestedRollover && $hasDownstreamStep && $machine !== null)
                 ? app(ProductionPlanScheduleService::class)->rolloverTargetFor($machine)
                 : null;
-            if ($requestedRollover && $hasDownstreamStep && $rolloverTarget === null) {
-                throw ValidationException::withMessages([
-                    'is_rollover' => __('Mesin ini tidak memiliki jalur roll over otomatis ke proses selanjutnya.'),
-                ]);
+            if ($requestedRollover && $hasDownstreamStep) {
+                if ($rolloverTarget === null) {
+                    throw ValidationException::withMessages([
+                        'is_rollover' => __('Mesin ini tidak memiliki jalur roll over otomatis ke proses selanjutnya.'),
+                    ]);
+                }
+                if (! $this->isRolloverTargetValidForDownstream($workOrder->id, $downstreamItems, $rolloverTarget)) {
+                    throw ValidationException::withMessages([
+                        'is_rollover' => __('Mesin tujuan roll over (:target) tidak sesuai dengan proses berikutnya pada WO ini.', [
+                            'target' => $rolloverTarget->machine_name,
+                        ]),
+                    ]);
+                }
             }
             $isRollover = $requestedRollover && $rolloverTarget !== null;
             $wipHandoverRequired = $hasDownstreamStep && ! $goodDecimal->isZero();
@@ -337,7 +348,7 @@ class ProductionResultService
                     ]);
                 }
 
-                $this->postCompanionOutputs($workOrder, $rows, $result, $goodDecimal, $uom, $reportedAt, $machine, $actorId, $operatorName);
+                $this->postCompanionOutputs($workOrder, $rows, $result, $goodDecimal, $uom, $reportedAt, $machine, $rolloverTarget, $actorId, $operatorName);
             }
 
             return $result;
@@ -358,6 +369,7 @@ class ProductionResultService
         string $primaryUom,
         Carbon $reportedAt,
         ?Machine $machine,
+        ?Machine $rolloverTarget,
         ?int $actorId,
         ?string $operatorName,
     ): void {
@@ -413,7 +425,16 @@ class ProductionResultService
                 $machine?->machine_code,
             );
 
-            ProductionResult::create([
+            $compDownstream = $workOrder->items()
+                ->where('child_part_id', $compPartId)
+                ->get(['work_order_id', 'parent_part_id', 'machine_id']);
+            $compHasDownstream = $compDownstream->isNotEmpty();
+            $compRollover = $compHasDownstream
+                && $primaryResult->is_rollover
+                && $rolloverTarget !== null
+                && $this->isRolloverTargetValidForDownstream($workOrder->id, $compDownstream, $rolloverTarget);
+
+            $compResult = ProductionResult::create([
                 'work_order_id' => $workOrder->id,
                 'parent_result_id' => $primaryResult->id,
                 'parent_part_id' => $compPartId,
@@ -424,7 +445,9 @@ class ProductionResultService
                 'period_start' => $primaryResult->period_start,
                 'period_end' => $primaryResult->period_end,
                 'is_backfilled' => $primaryResult->is_backfilled,
-                'label_status' => 'pending',
+                'label_status' => $compRollover ? ProductionResult::LABEL_ROLLOVER : ProductionResult::LABEL_PENDING,
+                'is_rollover' => $compRollover,
+                'wip_handover_required' => $compHasDownstream,
                 'qty_good' => (string) $compQty,
                 'qty_reject' => '0',
                 'uom' => $compUom,
@@ -436,7 +459,59 @@ class ProductionResultService
                 'created_by' => $actorId,
                 'updated_by' => $actorId,
             ]);
+
+            if ($compRollover && $rolloverTarget !== null) {
+                ProductionWipReceipt::create([
+                    'production_result_id' => $compResult->id,
+                    'part_stock_id' => $compStock->id,
+                    'work_order_id' => $workOrder->id,
+                    'part_id' => $compPartId,
+                    'source_machine_id' => $primaryResult->machine_id,
+                    'target_machine_id' => $rolloverTarget->id,
+                    'tag' => $compTag,
+                    'qty' => (string) $compQty,
+                    'qty_consumed' => '0',
+                    'uom' => $compUom,
+                    'is_rollover' => true,
+                    'received_by' => $actorId,
+                    'operator_name' => $operatorName,
+                    'received_at' => now(),
+                    'notes' => 'Auto roll over',
+                ]);
+            }
         }
+    }
+
+    /**
+     * @param  Collection<int, WorkOrderItem>  $downstreamItems
+     */
+    private function isRolloverTargetValidForDownstream(
+        int $workOrderId,
+        Collection $downstreamItems,
+        Machine $rolloverTarget,
+    ): bool {
+        foreach ($downstreamItems as $item) {
+            if ($item->machine_id === null || (int) $item->machine_id === (int) $rolloverTarget->id) {
+                return true;
+            }
+        }
+
+        $originIds = $downstreamItems->pluck('machine_id')->filter()->map(fn ($id): int => (int) $id)->unique()->all();
+        $wipIds = $downstreamItems->pluck('parent_part_id')->filter()->map(fn ($id): int => (int) $id)->unique()->all();
+
+        return ProductionPlanItem::query()
+            ->where('work_order_id', $workOrderId)
+            ->where('machine_id', $rolloverTarget->id)
+            ->where('target_d', '>', 0)
+            ->where(function ($q) use ($originIds, $wipIds): void {
+                if ($originIds !== []) {
+                    $q->orWhereIn('origin_machine_id', $originIds);
+                }
+                if ($wipIds !== []) {
+                    $q->orWhereIn('wip_part_id', $wipIds);
+                }
+            })
+            ->exists();
     }
 
     public function reverse(WorkOrder $workOrder, ProductionResult $result, ?int $actorId = null): void

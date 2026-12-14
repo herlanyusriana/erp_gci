@@ -275,21 +275,35 @@ class PickingListService
      *
      * @return array<int, array{id: int, part_number: string, part_name: string, model: string|null, uom: string|null, stock: float}>
      */
-    public function selectableParts(): array
+    /**
+     * @param  list<int>  $includePartIds  Part FG yang sudah terpilih saat edit agar tidak hilang walau stok 0.
+     * @return list<array<string, mixed>>
+     */
+    public function selectableParts(array $includePartIds = []): array
     {
-        $parts = Part::query()
-            ->whereHas('partType', fn ($q) => $q->whereRaw('UPPER(code) = ?', ['FG']))
-            ->where('is_active', true)
-            ->with(['uom:id,code'])
-            ->orderBy('part_number')
-            ->get(['id', 'part_number', 'part_name', 'model', 'uom_id']);
-
         $stocks = PartStock::query()
-            ->whereIn('part_id', $parts->pluck('id'))
+            ->usable()
             ->where('qty', '>', 0)
             ->selectRaw('part_id, SUM(qty) AS total')
             ->groupBy('part_id')
             ->pluck('total', 'part_id');
+
+        $stockedIds = $stocks->keys()->map(fn ($id): int => (int) $id)->all();
+        $allowedIds = array_values(array_unique(array_merge($stockedIds, array_map('intval', $includePartIds))));
+
+        if ($allowedIds === []) {
+            return [];
+        }
+
+        $parts = Part::query()
+            ->whereIn('id', $allowedIds)
+            ->whereHas('partType', fn ($q) => $q->whereRaw('UPPER(code) = ?', ['FG']))
+            ->where('is_active', true)
+            ->with(['uom:id,code'])
+            ->orderBy('part_name')
+            ->orderBy('model')
+            ->orderBy('part_number')
+            ->get(['id', 'part_number', 'part_name', 'model', 'uom_id']);
 
         return $parts
             ->map(fn (Part $part): array => [
@@ -300,6 +314,7 @@ class PickingListService
                 'uom' => $this->resolveQtyUnit(null, $part->uom?->code),
                 'stock' => round((float) ($stocks[$part->id] ?? 0), 4),
             ])
+            ->values()
             ->all();
     }
 

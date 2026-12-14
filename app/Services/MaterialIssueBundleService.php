@@ -282,6 +282,8 @@ class MaterialIssueBundleService
                 'workOrder' => fn ($q) => $q->withTrashed()->select('id', 'wo_no', 'status', 'deleted_at'),
                 'workOrderItem:id,qty_required,qty_consumed',
                 'materialIssueItem:id,packing_nos',
+                'machine:id,machine_name',
+                'part:id,part_number,part_name,model',
             ])
             ->where('transfer_status', 'transferred')
             ->where('work_order_id', '!=', $woId)
@@ -294,7 +296,9 @@ class MaterialIssueBundleService
             ->with([
                 'materialIssue:id,work_order_id,issue_no,status',
                 'materialIssue.workOrder:id,wo_no,status',
-                'workOrderItem:id,qty_required,qty_consumed',
+                'workOrderItem:id,qty_required,qty_consumed,machine_id',
+                'workOrderItem.machine:id,machine_name',
+                'part:id,part_number,part_name,model',
             ])
             ->where('qty', '>', 0)
             ->whereIn('part_id', $allowedPartIds)
@@ -307,7 +311,7 @@ class MaterialIssueBundleService
             ->get();
 
         if ($receipts->isEmpty() && $inTransitIssues->isEmpty()) {
-            return ['qty' => 0.0, 'packings' => []];
+            return ['qty' => 0.0, 'packings' => [], 'items' => []];
         }
 
         $supplyByKey = [];
@@ -327,6 +331,12 @@ class MaterialIssueBundleService
                     'wo_no' => $receiptWo?->wo_no,
                     'item' => $receipt->workOrderItem,
                     'same_machine' => false,
+                    'machine_name' => $receipt->machine?->machine_name,
+                    'part_number' => $receipt->part?->part_number,
+                    'part_name' => $receipt->part?->part_name,
+                    'model' => $receipt->part?->model,
+                    'uom' => $receipt->uom ?: ($uom ?? 'PCS'),
+                    'source_state' => 'at_machine',
                     'packings' => [],
                 ];
             }
@@ -357,6 +367,12 @@ class MaterialIssueBundleService
                     'wo_no' => $otherWo?->wo_no,
                     'item' => $issueItem->workOrderItem,
                     'same_machine' => false,
+                    'machine_name' => $issueItem->workOrderItem?->machine?->machine_name,
+                    'part_number' => $issueItem->part?->part_number,
+                    'part_name' => $issueItem->part?->part_name,
+                    'model' => $issueItem->part?->model,
+                    'uom' => $issueItem->uom ?: ($uom ?? 'PCS'),
+                    'source_state' => 'in_transit',
                     'packings' => [],
                 ];
             }
@@ -373,6 +389,7 @@ class MaterialIssueBundleService
 
         $rawSurplus = 0.0;
         $packingLabels = [];
+        $surplusItems = [];
 
         foreach ($supplyByKey as $entry) {
             $balance = (float) $entry['balance'];
@@ -392,14 +409,26 @@ class MaterialIssueBundleService
 
             $rawSurplus += $groupSurplus;
             $woNo = (string) ($entry['wo_no'] ?? '');
-            foreach (array_keys($entry['packings']) as $pNo) {
+            $entryPackings = array_keys($entry['packings']);
+            foreach ($entryPackings as $pNo) {
                 $label = $woNo !== '' ? "{$pNo} · {$woNo}" : $pNo;
                 $packingLabels[$label] = true;
             }
+            $surplusItems[] = [
+                'machine_name' => $entry['machine_name'] ?: 'Lantai Produksi',
+                'part_number' => $entry['part_number'] ?? null,
+                'part_name' => $entry['part_name'] ?? null,
+                'model' => $entry['model'] ?? null,
+                'wo_no' => $woNo !== '' ? $woNo : null,
+                'qty' => round($groupSurplus, 4),
+                'uom' => $entry['uom'] ?? ($uom ?? 'PCS'),
+                'packings' => $entryPackings,
+                'source_state' => $entry['source_state'] ?? 'at_machine',
+            ];
         }
 
         if ($rawSurplus <= 1e-9) {
-            return ['qty' => 0.0, 'packings' => []];
+            return ['qty' => 0.0, 'packings' => [], 'items' => []];
         }
 
         // Kurangi klaim WO aktif lain yang di-release memakai sisa lantai produksi
@@ -410,6 +439,7 @@ class MaterialIssueBundleService
         return [
             'qty' => $netSurplus,
             'packings' => $netSurplus > 1e-9 ? array_keys($packingLabels) : [],
+            'items' => $netSurplus > 1e-9 ? $surplusItems : [],
         ];
     }
 
@@ -491,6 +521,7 @@ class MaterialIssueBundleService
             'own_stock_at_machine' => $ownAtMachine,
             'shared_machine_stock' => $sharedAtMachine,
             'shared_machine_packings' => $sharedDetails['packings'],
+            'shared_machine_items' => $sharedDetails['items'] ?? [],
             'stock_at_machine' => round($ownAtMachine + $sharedAtMachine, 4),
             'net_requirement' => BundlePacking::netRequirement($required, round($issued + $sharedAtMachine, 4)),
         ];

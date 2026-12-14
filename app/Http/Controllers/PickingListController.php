@@ -92,7 +92,9 @@ class PickingListController extends Controller
         return Inertia::render('Outgoing/Picking/Form', [
             'pickingList' => $pickingList,
             'customers' => $this->activeCustomers(),
-            'parts' => $this->pickingService->selectableParts(),
+            'parts' => $this->pickingService->selectableParts(
+                $pickingList->items->pluck('part_id')->filter()->map(fn ($id): int => (int) $id)->values()->all(),
+            ),
             'stockAsOf' => now()->toIso8601String(),
             'deliveriesCount' => $pickingList->deliveries()->count(),
         ]);

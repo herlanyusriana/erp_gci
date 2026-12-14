@@ -115,13 +115,18 @@ const customerOptions = computed(() =>
     })),
 );
 
-/** FG: part number + nama, model dan stok hanya tampil di daftar pilihan. */
+function formatStock(value: number): string {
+    return Number.isInteger(value)
+        ? value.toLocaleString('id-ID')
+        : value.toLocaleString('id-ID', { maximumFractionDigits: 4 });
+}
+
+/** FG: hanya FG berstok, tampilkan format Part Name + Model beserta stok. */
 const partOptions = computed(() =>
     props.parts.map((part) => ({
         value: part.id,
-        label: part.part_number,
-        sublabel: [part.part_name, part.model].filter(Boolean).join(' · '),
-        badge: part.stock > 0 ? `${t('picking.stock')} ${part.stock}` : undefined,
+        label: [part.part_name, part.model].filter(Boolean).join(' · ') || part.part_number,
+        badge: part.stock > 0 ? `${t('picking.stock')} ${formatStock(part.stock)} ${part.uom ?? 'PCS'}` : undefined,
         badgeTone: part.stock > 0 ? ('success' as const) : ('danger' as const),
     })),
 );
@@ -159,6 +164,20 @@ const availableByRow = computed(() => {
 
     return result;
 });
+
+function rowStock(row: Row): number | null {
+    const partId = Number(row.part_id);
+    if (!partId) {
+        return null;
+    }
+
+    const available = availableByRow.value.get(row.uid);
+    if (available !== undefined) {
+        return available;
+    }
+
+    return partById.value.get(partId)?.stock ?? 0;
+}
 
 const exceedsByRow = computed(() => {
     const map = new Map<number, number>();
@@ -569,6 +588,7 @@ function submit(): void {
                                 <tr class="text-left text-xs font-semibold uppercase tracking-wide text-ink-secondary">
                                     <th scope="col" class="w-10 px-3 py-2 text-right">{{ t('picking.rowNo') }}</th>
                                     <th scope="col" class="min-w-[22rem] px-3 py-2">{{ t('picking.fg') }}</th>
+                                    <th scope="col" class="w-32 px-3 py-2 text-right">{{ t('picking.stock') }}</th>
                                     <th scope="col" class="w-28 px-3 py-2">{{ t('picking.qty') }}</th>
                                     <th scope="col" class="w-20 px-3 py-2">{{ t('picking.uom') }}</th>
                                     <th scope="col" class="w-12 px-3 py-2"><span class="sr-only">{{ t('picking.actions') }}</span></th>
@@ -610,6 +630,24 @@ function submit(): void {
                                             </template>
                                         </SearchableSelect>
                                         <InputError :message="errorFor(row, 'part_id')" class="mt-1" />
+                                    </td>
+
+                                    <td class="px-3 py-2 text-right align-middle whitespace-nowrap tabular-nums">
+                                        <template v-if="rowStock(row) !== null">
+                                            <span
+                                                :class="
+                                                    exceedsByRow.get(row.uid) || (rowStock(row) ?? 0) <= 0
+                                                        ? 'font-semibold text-danger'
+                                                        : 'font-semibold text-success'
+                                                "
+                                            >
+                                                {{ formatStock(rowStock(row) ?? 0) }}
+                                            </span>
+                                            <span class="ml-1 text-[11px] uppercase text-ink-secondary">
+                                                {{ row.qty_unit ?? partById.get(Number(row.part_id))?.uom ?? 'PCS' }}
+                                            </span>
+                                        </template>
+                                        <span v-else class="text-xs text-ink-secondary">—</span>
                                     </td>
 
                                     <td class="px-3 py-2 align-middle">
@@ -659,7 +697,7 @@ function submit(): void {
                                 </tr>
 
                                 <tr v-if="!locked">
-                                    <td colspan="5" class="px-3 py-2">
+                                    <td colspan="6" class="px-3 py-2">
                                         <button
                                             type="button"
                                             class="w-full rounded-md border border-dashed border-borderline px-3 py-2 text-xs font-semibold text-ink-secondary transition hover:border-primary hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"

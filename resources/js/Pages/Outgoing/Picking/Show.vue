@@ -67,6 +67,16 @@ const statusTone = (status: string) => {
     return 'warning';
 };
 
+function formatStock(value: number | null): string {
+    if (value === null || value === undefined) {
+        return '—';
+    }
+
+    return Number.isInteger(value)
+        ? value.toLocaleString('id-ID')
+        : value.toLocaleString('id-ID', { maximumFractionDigits: 4 });
+}
+
 const showGenerate = ref(false);
 
 /** Customer unik pada picking ini — satu customer menjadi satu dokumen. */
@@ -188,7 +198,15 @@ function destroy() {
                             <td class="px-4 py-3 text-right tabular-nums font-semibold text-ink-primary">{{ item.qty }}</td>
                             <td class="px-4 py-3 text-xs uppercase text-ink-secondary">{{ item.qty_unit ?? item.part?.uom?.code ?? 'PCS' }}</td>
                             <td class="px-4 py-3">
-                                <StatusBadge :tone="statusTone(item.stock_status)">{{ statusLabel(item.stock_status) }}</StatusBadge>
+                                <div class="flex flex-wrap items-center gap-2">
+                                    <span class="tabular-nums font-semibold text-ink-primary">
+                                        {{ formatStock(item.stock_available) }}
+                                        <span v-if="item.stock_available !== null" class="text-xs font-normal uppercase text-ink-secondary">
+                                            {{ item.qty_unit ?? item.part?.uom?.code ?? 'PCS' }}
+                                        </span>
+                                    </span>
+                                    <StatusBadge :tone="statusTone(item.stock_status)">{{ statusLabel(item.stock_status) }}</StatusBadge>
+                                </div>
                             </td>
                         </tr>
                         <tr v-if="pickingList.items.length === 0">

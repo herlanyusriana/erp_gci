@@ -290,7 +290,7 @@ class ReceiveMaterialService
      *
      * @return array{0: float, 1: string}
      */
-    private function stockContribution(IncomingReceive $receive): array
+    public function stockContribution(IncomingReceive $receive): array
     {
         $unit = UomCatalog::canonical($receive->qty_unit ?? $receive->arrivalItem?->unit_goods);
         $qty = (float) $receive->qty;
@@ -338,13 +338,13 @@ class ReceiveMaterialService
             DB::transaction(function () use ($partId, $receive, $unit, $contribution, $receivedAt) {
                 $stock = PartStock::query()
                     ->where('part_id', $partId)
+                    ->where('receive_id', $receive->id)
                     ->where('tag', $receive->tag)
                     ->lockForUpdate()
                     ->first();
 
                 if ($stock) {
                     $stock->increment('qty', $contribution);
-                    // FIFO: pertahankan ATA paling awal (first-in).
                     if ($stock->received_at === null || $receivedAt->lt($stock->received_at)) {
                         $stock->update(['received_at' => $receivedAt, 'receive_id' => $receive->id]);
                     }
@@ -389,8 +389,15 @@ class ReceiveMaterialService
 
     private function isUniqueTagViolation(QueryException $exception): bool
     {
-        return (string) $exception->getCode() === '23505'
-            && str_contains($exception->getMessage(), 'part_stocks_part_id_tag_unique');
+        if ((string) $exception->getCode() !== '23505') {
+            return false;
+        }
+
+        $message = $exception->getMessage();
+
+        return str_contains($message, 'part_stocks_part_id_tag_receive_unique')
+            || str_contains($message, 'part_stocks_non_receive_part_tag_unique')
+            || str_contains($message, 'part_stocks_part_id_tag_unique');
     }
 
     /**
@@ -412,9 +419,15 @@ class ReceiveMaterialService
         DB::transaction(function () use ($partId, $receive, $contribution) {
             $stock = PartStock::query()
                 ->where('part_id', $partId)
+                ->where('receive_id', $receive->id)
                 ->where('tag', $receive->tag)
                 ->lockForUpdate()
-                ->first();
+                ->first()
+                ?? PartStock::query()
+                    ->where('part_id', $partId)
+                    ->where('tag', $receive->tag)
+                    ->lockForUpdate()
+                    ->first();
 
             if (! $stock) {
                 return;
@@ -662,7 +675,8 @@ class ReceiveMaterialService
         int $workOrderId,
         int $workOrderItemId,
         ?int $actorId = null,
-        ?string $uom = null
+        ?string $uom = null,
+        ?int $partStockId = null
     ): ?array {
         $tag = trim($tag);
         if ($tag === '') {
@@ -671,11 +685,12 @@ class ReceiveMaterialService
 
         $equivalent = UomCatalog::equivalentCodes($uom);
 
-        return DB::transaction(function () use ($tag, $partId, $qty, $workOrderId, $workOrderItemId, $actorId, $equivalent) {
+        return DB::transaction(function () use ($tag, $partId, $qty, $workOrderId, $workOrderItemId, $actorId, $equivalent, $partStockId) {
             $stock = PartStock::query()
                 ->usable()
                 ->whereRaw('LOWER(COALESCE(tag, \'\')) = ?', [mb_strtolower($tag)])
                 ->where('qty', '>', 0)
+                ->when($partStockId !== null, fn ($q) => $q->where('id', $partStockId))
                 ->when($partId !== null, fn ($q) => $q->where('part_id', $partId))
                 ->when($equivalent !== [], fn ($q) => $q
                     ->whereIn(DB::raw("UPPER(COALESCE(qty_unit, ''))"), $equivalent))

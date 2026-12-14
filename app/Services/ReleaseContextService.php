@@ -233,6 +233,7 @@ class ReleaseContextService
                 'cons_per_unit' => $net['cons_per_unit'],
                 'shared_machine_stock' => $net['shared_machine_stock'],
                 'shared_machine_packings' => $net['shared_machine_packings'],
+                'shared_machine_items' => $net['shared_machine_items'] ?? [],
                 'consumed' => round((float) $it->qty_consumed, 4),
                 'remaining' => $net['net_requirement'],
                 'stock_state' => $materials->contains(fn (array $m) => $m['available_qty'] > 1e-9) ? 'available' : 'none',
@@ -273,6 +274,22 @@ class ReleaseContextService
             ->unique()
             ->values()
             ->all();
+        $surplusItems = [];
+        $seenSurplus = [];
+        foreach ($nonAux as $row) {
+            foreach ((array) ($row['shared_machine_items'] ?? []) as $si) {
+                if (! is_array($si)) {
+                    continue;
+                }
+                $key = ($si['machine_name'] ?? '').'|'.($si['part_number'] ?? '').'|'.($si['wo_no'] ?? '');
+                if (isset($seenSurplus[$key])) {
+                    continue;
+                }
+                $seenSurplus[$key] = true;
+                $surplusItems[] = $si;
+            }
+        }
+
         $allCovered = $nonAux->isNotEmpty()
             && $totalSurplus > 1e-9
             && $nonAux->every(fn (array $row): bool => (float) ($row['remaining'] ?? 0) <= 1e-9);
@@ -280,6 +297,7 @@ class ReleaseContextService
         return [
             'machine_surplus_qty' => $totalSurplus,
             'machine_surplus_packings' => $packings,
+            'machine_surplus_items' => $surplusItems,
             'can_release_with_machine_stock' => $workOrder->status === 'planned' && $allCovered,
         ];
     }

@@ -441,12 +441,32 @@ class PickingListTest extends TestCase
     public function test_create_page_provides_pcs_uom_fallback_when_fg_part_has_null_uom(): void
     {
         $this->fg->update(['uom_id' => null]);
+        $this->fgStock('TAG-PICK-NULL-UOM-'.uniqid(), 25);
 
         $page = $this->get(route('picking-lists.create'))->assertOk()->viewData('page');
         $fgRow = collect($page['props']['parts'])->firstWhere('id', $this->fg->id);
 
         $this->assertIsArray($fgRow);
         $this->assertSame('PCS', $fgRow['uom']);
+    }
+
+    public function test_create_page_only_lists_fg_parts_with_usable_stock(): void
+    {
+        $unstockedFg = Part::create([
+            'part_number' => 'FG-NO-STOCK-'.uniqid(),
+            'part_name' => 'UNSTOCKED FG',
+            'model' => 'MDL-ZERO',
+            'part_type' => 'FG',
+            'uom_id' => $this->fg->uom_id,
+            'status' => 'active',
+        ]);
+        $this->fgStock('TAG-PICK-STOCKED-'.uniqid(), 10);
+
+        $page = $this->get(route('picking-lists.create'))->assertOk()->viewData('page');
+        $partIds = collect($page['props']['parts'])->pluck('id')->all();
+
+        $this->assertContains($this->fg->id, $partIds);
+        $this->assertNotContains($unstockedFg->id, $partIds);
     }
 
     public function test_store_and_generate_deliveries_resolve_uom_when_qty_unit_is_omitted(): void

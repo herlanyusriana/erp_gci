@@ -777,8 +777,15 @@ class WoService
                         array_map(fn ($p): string => trim((string) $p), (array) ($scan['packing_nos'] ?? [])),
                         fn (string $p): bool => $p !== '',
                     )));
+                    $partStockId = isset($scan['part_stock_id']) && $scan['part_stock_id'] !== null ? (int) $scan['part_stock_id'] : null;
                     $total += $qty;
-                    $scans[] = ['tag' => $tag, 'part_id' => $partId, 'qty' => $qty, 'packing_nos' => $packingNos];
+                    $scans[] = [
+                        'tag' => $tag,
+                        'part_id' => $partId,
+                        'part_stock_id' => $partStockId,
+                        'qty' => $qty,
+                        'packing_nos' => $packingNos,
+                    ];
                 }
 
                 $qtyRequired = (float) $item->qty_required;
@@ -815,6 +822,7 @@ class WoService
                         foreach ($scans as $scanEntry) {
                             $stocks = PartStock::query()
                                 ->whereRaw('LOWER(COALESCE(tag, \'\')) = ?', [mb_strtolower($scanEntry['tag'])])
+                                ->when($scanEntry['part_stock_id'] !== null, fn ($q) => $q->where('id', $scanEntry['part_stock_id']))
                                 ->when($scanEntry['part_id'] !== null, fn ($q) => $q->where('part_id', $scanEntry['part_id']))
                                 ->whereNotNull('receive_id')
                                 ->get(['id', 'receive_id']);
@@ -918,7 +926,16 @@ class WoService
                         // Leaf: BOOKING tag yang di-scan (spesifik). Stok fisik tetap;
                         // pengurangan terjadi saat Production Result.
                         foreach ($scansByItem[$it->id] ?? [] as $scan) {
-                            $alloc = $this->stockService->bookFromTag($scan['tag'], $scan['part_id'], $scan['qty'], $workOrder->id, $it->id, $actorId, $it->uom_rm);
+                            $alloc = $this->stockService->bookFromTag(
+                                $scan['tag'],
+                                $scan['part_id'],
+                                $scan['qty'],
+                                $workOrder->id,
+                                $it->id,
+                                $actorId,
+                                $it->uom_rm,
+                                isset($scan['part_stock_id']) ? (int) $scan['part_stock_id'] : null,
+                            );
                             if ($alloc === null) {
                                 throw ValidationException::withMessages([
                                     'items' => __('Tag :tag tidak ditemukan atau stok tidak cukup.', ['tag' => $scan['tag']]),

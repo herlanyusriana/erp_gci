@@ -121,6 +121,28 @@ class MaterialIssueApiController extends Controller
             'data' => collect($page->items())->map(function (WorkOrder $wo) {
                 $planned = round((float) $wo->schedule_planned_qty, 4);
                 $issued = round((float) $wo->issued_total, 4);
+                $materialComplete = (bool) $wo->material_complete;
+                $machineSurplusQty = 0.0;
+                $canReleaseWithMachineStock = false;
+                $machineSurplusItems = [];
+
+                if (! $materialComplete) {
+                    $ctxItems = $this->releaseContextService->forWorkOrder($wo);
+                    $ms = $this->releaseContextService->machineStockSummary($wo, $ctxItems);
+                    $machineSurplusQty = $ms['machine_surplus_qty'];
+                    $canReleaseWithMachineStock = $ms['can_release_with_machine_stock'];
+                    $machineSurplusItems = $ms['machine_surplus_items'];
+
+                    // Jika WO sudah in_progress dan seluruh kebutuhan utama sudah
+                    // tertutup oleh issued + stok sisa di mesin, tandai selesai agar
+                    // tidak terus muncul meminta material di Tugas Gudang.
+                    $nonAux = collect($ctxItems)->reject(fn (array $r): bool => (bool) ($r['is_auxiliary'] ?? false));
+                    if ($wo->status === 'in_progress'
+                        && $nonAux->isNotEmpty()
+                        && $nonAux->every(fn (array $r): bool => (float) ($r['remaining'] ?? 0) <= 1e-9)) {
+                        $materialComplete = true;
+                    }
+                }
 
                 return [
                     'id' => $wo->id,
@@ -133,7 +155,10 @@ class MaterialIssueApiController extends Controller
                     'planned_qty' => $planned,
                     'issued_qty' => $issued,
                     'remaining_qty' => round(max(0.0, $planned - $issued), 4),
-                    'material_complete' => (bool) $wo->material_complete,
+                    'material_complete' => $materialComplete,
+                    'machine_surplus_qty' => $machineSurplusQty,
+                    'can_release_with_machine_stock' => $canReleaseWithMachineStock,
+                    'machine_surplus_items' => $machineSurplusItems,
                     'ng_replacement_qty' => round((float) ($wo->ng_replacement_qty ?? 0), 4),
                     'has_ng_replacement' => ((float) ($wo->ng_replacement_qty ?? 0)) > 1e-6,
                     'part' => $wo->part ? [
@@ -190,6 +215,7 @@ class MaterialIssueApiController extends Controller
                     'wip_stocks' => $wip['wip_stocks'],
                     'machine_surplus_qty' => $machineStock['machine_surplus_qty'],
                     'machine_surplus_packings' => $machineStock['machine_surplus_packings'],
+                    'machine_surplus_items' => $machineStock['machine_surplus_items'],
                     'can_release_with_machine_stock' => $machineStock['can_release_with_machine_stock'],
                     'part' => $workOrder->part ? [
                         'id' => $workOrder->part->id,
@@ -220,6 +246,8 @@ class MaterialIssueApiController extends Controller
         $data = $request->validate([
             'tag' => ['required', 'string', 'max:255'],
             'part_id' => ['nullable', 'integer', 'exists:parts,id'],
+            'receive_id' => ['nullable', 'integer'],
+            'part_stock_id' => ['nullable', 'integer'],
         ]);
 
         $candidates = PartStock::query()
@@ -228,6 +256,8 @@ class MaterialIssueApiController extends Controller
             ->whereRaw('LOWER(COALESCE(tag, \'\')) = ?', [mb_strtolower(trim($data['tag']))])
             ->where('qty', '>', 0)
             ->when(isset($data['part_id']), fn ($q) => $q->where('part_id', (int) $data['part_id']))
+            ->when(isset($data['receive_id']), fn ($q) => $q->where('receive_id', (int) $data['receive_id']))
+            ->when(isset($data['part_stock_id']), fn ($q) => $q->where('id', (int) $data['part_stock_id']))
             ->orderByRaw('received_at ASC NULLS LAST')
             ->orderBy('id')
             ->get();
@@ -258,6 +288,7 @@ class MaterialIssueApiController extends Controller
 
                     return [
                         'part_stock_id' => (int) $stock->id,
+                        'receive_id' => $stock->receive_id !== null ? (int) $stock->receive_id : null,
                         'part_id' => (int) $stock->part_id,
                         'part_number' => $part?->part_number,
                         'part_name' => $part?->part_name,
@@ -266,6 +297,8 @@ class MaterialIssueApiController extends Controller
                         'available_qty' => max(0.0, (float) $stock->qty - $stockBooked),
                         'uom' => UomCatalog::canonical((string) $stock->qty_unit),
                         'tag' => $stock->tag,
+                        'invoice' => $stock->receive?->invoice_no,
+                        'supplier' => $stock->receive?->arrivalItem?->arrival?->supplier?->supplier_name,
                     ];
                 })->all(),
             ], 409);
@@ -280,6 +313,8 @@ class MaterialIssueApiController extends Controller
         return response()->json([
             'ok' => true,
             'data' => [
+                'part_stock_id' => (int) $stock->id,
+                'receive_id' => $stock->receive_id !== null ? (int) $stock->receive_id : null,
                 'tag' => $stock->tag,
                 'part_id' => (int) $stock->part_id,
                 'part_number' => $part?->part_number,
@@ -781,6 +816,7 @@ class MaterialIssueApiController extends Controller
             'items.*.scans.*.tag' => ['required', 'string', 'max:255'],
             'items.*.scans.*.qty' => ['required', 'numeric', 'gt:0'],
             'items.*.scans.*.part_id' => ['nullable', 'integer', 'exists:parts,id'],
+            'items.*.scans.*.part_stock_id' => ['nullable', 'integer', 'exists:part_stocks,id'],
             'items.*.scans.*.packing_nos' => ['nullable', 'array'],
             'items.*.scans.*.packing_nos.*' => ['string', 'max:100'],
             // Penanda dari layar bundle: total issue harus ≤ kebutuhan bersih (dengan toleransi 1 kemasan utuh).
